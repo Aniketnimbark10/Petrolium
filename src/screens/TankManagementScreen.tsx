@@ -1,5 +1,5 @@
 // src/screens/TankManagementScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -10,26 +10,21 @@ import {
   Modal,
   TextInput,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, FuelTank } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
 
 type TankManagementScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'TankManagement'>;
 };
 
 const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation }) => {
-  const [tanks, setTanks] = useState<FuelTank[]>([
-    { id: 't1', name: 'Main Petrol Tank', fuelType: 'Petrol', capacity: 20000, currentStock: 14500 },
-    { id: 't2', name: 'Reserve Petrol Tank', fuelType: 'Petrol', capacity: 10000, currentStock: 3200 },
-    { id: 't3', name: 'Main Diesel Tank', fuelType: 'Diesel', capacity: 25000, currentStock: 19800 },
-    { id: 't4', name: 'Power Petrol Tank', fuelType: 'Power', capacity: 15000, currentStock: 8700 },
-    { id: 't5', name: 'Turbo Diesel Tank', fuelType: 'Turbo', capacity: 12000, currentStock: 9400 },
-    { id: 't6', name: 'CNG Cascade Tank', fuelType: 'CNG', capacity: 5000, currentStock: 4100 },
-  ]);
-
+  const [tanks, setTanks] = useState<FuelTank[]>([]);
+  const [loading, setLoading] = useState(true);
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [selectedTank, setSelectedTank] = useState<FuelTank | null>(null);
@@ -48,6 +43,35 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
 
   const fuelTypes = ['Petrol', 'Diesel', 'Power', 'Turbo', 'CNG'];
 
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('tanks')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: FuelTank[] = [];
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            name: data.name || '',
+            fuelType: data.fuelType || 'Petrol',
+            capacity: Number(data.capacity || 0),
+            currentStock: Number(data.currentStock || 0),
+          });
+        });
+        setTanks(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, []);
+
   const getFuelColor = (type: string) => {
     switch (type) {
       case 'Petrol': return '#ff5722';
@@ -59,7 +83,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
     }
   };
 
-  const handleAddTank = () => {
+  const handleAddTank = async () => {
     if (!newTank.name || !newTank.capacity || !newTank.currentStock) {
       Alert.alert('Error', 'Please fill all fields');
       return;
@@ -78,18 +102,20 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
       return;
     }
 
-    const tank: FuelTank = {
-      id: Date.now().toString(),
-      name: newTank.name,
-      fuelType: newTank.fuelType,
-      capacity: cap,
-      currentStock: stock,
-    };
+    try {
+      await firestore().collection('tanks').add({
+        name: newTank.name,
+        fuelType: newTank.fuelType,
+        capacity: cap,
+        currentStock: stock,
+      });
 
-    setTanks([...tanks, tank]);
-    setAddModalVisible(false);
-    setNewTank({ name: '', fuelType: 'Petrol', capacity: '', currentStock: '' });
-    Alert.alert('Success', 'Fuel tank added successfully');
+      setAddModalVisible(false);
+      setNewTank({ name: '', fuelType: 'Petrol', capacity: '', currentStock: '' });
+      Alert.alert('Success', 'Fuel tank added successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to create tank');
+    }
   };
 
   const handleOpenEdit = (tank: FuelTank) => {
@@ -101,7 +127,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
     setEditModalVisible(true);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (!selectedTank) return;
 
     const cap = parseFloat(editData.capacity);
@@ -117,14 +143,17 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
       return;
     }
 
-    setTanks(tanks.map(t =>
-      t.id === selectedTank.id
-        ? { ...t, capacity: cap, currentStock: stock }
-        : t
-    ));
-    setEditModalVisible(false);
-    setSelectedTank(null);
-    Alert.alert('Success', 'Tank details updated successfully');
+    try {
+      await firestore().collection('tanks').doc(selectedTank.id).update({
+        capacity: cap,
+        currentStock: stock,
+      });
+      setEditModalVisible(false);
+      setSelectedTank(null);
+      Alert.alert('Success', 'Tank details updated successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to update tank details');
+    }
   };
 
   const handleDeleteTank = (id: string) => {
@@ -136,9 +165,13 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setTanks(tanks.filter(t => t.id !== id));
-            Alert.alert('Success', 'Tank deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('tanks').doc(id).delete();
+              Alert.alert('Success', 'Tank deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete tank');
+            }
           },
         },
       ]
@@ -192,6 +225,15 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
       </View>
     );
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]} edges={['top', 'bottom']}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading tank details...</Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>

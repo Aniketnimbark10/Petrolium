@@ -1,5 +1,5 @@
 // src/screens/EmployeeManagementScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,54 +12,88 @@ import {
   Modal,
   TextInput,
   Switch,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Employee } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type EmployeeManagementScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'EmployeeManagement'>;
 };
 
 const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ navigation }) => {
-  const [modalVisible, setModalVisible] = useState(false);
-  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [employees, setEmployees] = useState<Employee[]>([
-    {
-      id: '1',
-      name: 'Rahul Sharma',
-      role: 'Attendant',
-      phone: '9876543210',
-      email: 'rahul@example.com',
-      address: '123, Main Street, Mumbai',
-      joiningDate: '2025-01-15',
-      salary: 18000,
-      status: 'active',
-      shift: 'Morning',
-    },
-    {
-      id: '2',
-      name: 'Priya Patel',
-      role: 'Cashier',
-      phone: '9876543211',
-      email: 'priya@example.com',
-      address: '456, Park Avenue, Mumbai',
-      joiningDate: '2025-02-01',
-      salary: 15000,
-      status: 'active',
-      shift: 'Evening',
-    },
-  ]);
+  const isFocused = useIsFocused();
 
-  const roles = ['Manager', 'Supervisor', 'Attendant', 'Cashier', 'Cleaner'];
-  const shifts = ['Morning', 'Evening', 'Night', 'Rotational'];
+  useEffect(() => {
+    if (!isFocused) return;
 
-  const onRefresh = () => {
+    const unsubscribe = firestore()
+      .collection('employees')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: Employee[] = [];
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            name: data.name || '',
+            role: data.role || 'Attendant',
+            phone: data.phone || '',
+            email: data.email || '',
+            address: data.address || '',
+            joiningDate: data.joiningDate || '',
+            salary: Number(data.salary || 0),
+            status: data.status || 'active',
+            shift: data.shift || 'Morning',
+          });
+        });
+        setEmployees(list);
+        setLoading(false);
+      }, (error) => {
+        console.error('Error fetching employees:', error);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('employees').get();
+      const list: Employee[] = [];
+      snap.forEach((doc) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          name: data.name || '',
+          role: data.role || 'Attendant',
+          phone: data.phone || '',
+          email: data.email || '',
+          address: data.address || '',
+          joiningDate: data.joiningDate || '',
+          salary: Number(data.salary || 0),
+          status: data.status || 'active',
+          shift: data.shift || 'Morning',
+        });
+      });
+      setEmployees(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleAddEmployee = () => {
@@ -71,6 +105,7 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
   };
 
   const handleToggleStatus = (employee: Employee) => {
+    const nextStatus = employee.status === 'active' ? 'inactive' : 'active';
     Alert.alert(
       `${employee.status === 'active' ? 'Deactivate' : 'Activate'} Employee`,
       `Are you sure you want to ${employee.status === 'active' ? 'deactivate' : 'activate'} ${employee.name}?`,
@@ -78,13 +113,13 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
-          onPress: () => {
-            setEmployees(employees.map(emp =>
-              emp.id === employee.id
-                ? { ...emp, status: emp.status === 'active' ? 'inactive' : 'active' }
-                : emp
-            ));
-            Alert.alert('Success', `Employee ${employee.status === 'active' ? 'deactivated' : 'activated'} successfully`);
+          onPress: async () => {
+            try {
+              await firestore().collection('employees').doc(employee.id).update({ status: nextStatus });
+              Alert.alert('Success', `Employee status updated to ${nextStatus} successfully`);
+            } catch (err) {
+              Alert.alert('Error', 'Failed to update employee status');
+            }
           },
         },
       ]
@@ -190,6 +225,20 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
     </View>
   );
 
+  const filteredEmployees = employees.filter(emp =>
+    emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    emp.role.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading employees...</Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -232,7 +281,7 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
       </View>
 
       <FlatList
-        data={employees}
+        data={filteredEmployees}
         renderItem={renderEmployeeItem}
         keyExtractor={(item) => item.id}
         refreshControl={

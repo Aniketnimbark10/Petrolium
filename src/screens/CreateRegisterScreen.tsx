@@ -9,17 +9,20 @@ import {
   TextInput,
   Alert,
   Switch,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
 
 type CreateRegisterScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'CreateRegister'>;
 };
 
 const CreateRegisterScreen: React.FC<CreateRegisterScreenProps> = ({ navigation }) => {
+  const [loading, setLoading] = useState(false);
   const [register, setRegister] = useState({
     date: new Date().toISOString().split('T')[0],
     shift: 'Morning',
@@ -32,7 +35,7 @@ const CreateRegisterScreen: React.FC<CreateRegisterScreenProps> = ({ navigation 
 
   const shifts = ['Morning', 'Evening', 'Night', 'Full Day'];
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!register.openingCash) {
       Alert.alert('Error', 'Please enter opening cash amount');
       return;
@@ -45,14 +48,34 @@ const CreateRegisterScreen: React.FC<CreateRegisterScreenProps> = ({ navigation 
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Create',
-          onPress: () => {
-            Alert.alert('Success', 'Register created successfully');
-            navigation.goBack();
+          onPress: async () => {
+            setLoading(true);
+            try {
+              await firestore().collection('registers').add({
+                date: register.date,
+                shift: selectedShift,
+                openingCash: parseFloat(register.openingCash) || 0,
+                openingReading: parseFloat(register.openingReading) || 0,
+                notes: register.notes,
+                status: 'open',
+                totalSales: 0,
+                totalExpenses: 0,
+                netCollection: 0,
+                entries: 0,
+              });
+              Alert.alert('Success', 'Register created successfully');
+              navigation.goBack();
+            } catch (err) {
+              Alert.alert('Error', 'Failed to create register');
+            } finally {
+              setLoading(false);
+            }
           },
         },
       ]
     );
   };
+
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>

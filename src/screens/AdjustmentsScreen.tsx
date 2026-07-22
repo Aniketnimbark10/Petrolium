@@ -1,5 +1,5 @@
 // src/screens/AdjustmentsScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,64 +11,30 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Adjustment } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type AdjustmentsScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Adjustments'>;
 };
 
 const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => {
+  const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all');
-
-  const [adjustments, setAdjustments] = useState<Adjustment[]>([
-    {
-      id: '1',
-      date: '2026-06-22',
-      type: 'addition',
-      reason: 'Cash deposit from sales',
-      amount: 10000,
-      approvedBy: 'Manager',
-      status: 'approved',
-    },
-    {
-      id: '2',
-      date: '2026-06-21',
-      type: 'deduction',
-      reason: 'Shortage in cash',
-      amount: 500,
-      approvedBy: 'Supervisor',
-      status: 'pending',
-    },
-    {
-      id: '3',
-      date: '2026-06-20',
-      type: 'addition',
-      reason: 'Extra payment received',
-      amount: 2500,
-      approvedBy: 'Manager',
-      status: 'approved',
-    },
-    {
-      id: '4',
-      date: '2026-06-19',
-      type: 'deduction',
-      reason: 'Damaged inventory',
-      amount: 1200,
-      approvedBy: 'Manager',
-      status: 'rejected',
-    },
-  ]);
 
   const [newAdjustment, setNewAdjustment] = useState({
     type: 'addition',
     reason: '',
     amount: '',
-    approvedBy: '',
+    approvedBy: 'Manager',
   });
 
   const filterOptions = [
@@ -78,36 +44,94 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
     { id: 'rejected', label: 'Rejected' },
   ];
 
-  const onRefresh = () => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const unsubscribe = firestore()
+      .collection('adjustments')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: Adjustment[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            date: data.date || '',
+            type: data.type || 'addition',
+            reason: data.reason || '',
+            amount: Number(data.amount || 0),
+            approvedBy: data.approvedBy || 'Manager',
+            status: data.status || 'pending',
+          });
+        });
+        setAdjustments(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('adjustments').orderBy('date', 'desc').get();
+      const list: Adjustment[] = [];
+      snap.forEach((doc: any) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          date: data.date || '',
+          type: data.type || 'addition',
+          reason: data.reason || '',
+          amount: Number(data.amount || 0),
+          approvedBy: data.approvedBy || 'Manager',
+          status: data.status || 'pending',
+        });
+      });
+      setAdjustments(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const handleAddAdjustment = () => {
+  const handleAddAdjustment = async () => {
     if (!newAdjustment.reason || !newAdjustment.amount || !newAdjustment.approvedBy) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
 
-    const adjustment: Adjustment = {
-      id: Date.now().toString(),
-      date: new Date().toISOString().split('T')[0],
-      type: newAdjustment.type as Adjustment['type'],
-      reason: newAdjustment.reason,
-      amount: parseFloat(newAdjustment.amount),
-      approvedBy: newAdjustment.approvedBy,
-      status: 'pending',
-    };
+    try {
+      await firestore().collection('adjustments').add({
+        date: new Date().toISOString().split('T')[0],
+        type: newAdjustment.type,
+        reason: newAdjustment.reason,
+        amount: parseFloat(newAdjustment.amount) || 0,
+        approvedBy: newAdjustment.approvedBy,
+        status: 'pending',
+      });
 
-    setAdjustments([adjustment, ...adjustments]);
-    setModalVisible(false);
-    setNewAdjustment({
-      type: 'addition',
-      reason: '',
-      amount: '',
-      approvedBy: '',
-    });
-    Alert.alert('Success', 'Adjustment added successfully');
+      setModalVisible(false);
+      setNewAdjustment({
+        type: 'addition',
+        reason: '',
+        amount: '',
+        approvedBy: 'Manager',
+      });
+      Alert.alert('Success', 'Adjustment added successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add adjustment');
+    }
   };
 
   const handleUpdateStatus = (id: string, status: Adjustment['status']) => {
@@ -118,11 +142,13 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
-          onPress: () => {
-            setAdjustments(adjustments.map(a =>
-              a.id === id ? { ...a, status } : a
-            ));
-            Alert.alert('Success', `Adjustment ${status} successfully`);
+          onPress: async () => {
+            try {
+              await firestore().collection('adjustments').doc(id).update({ status });
+              Alert.alert('Success', `Adjustment ${status} successfully`);
+            } catch (err) {
+              Alert.alert('Error', 'Failed to update adjustment status');
+            }
           },
         },
       ]
@@ -138,9 +164,13 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setAdjustments(adjustments.filter(a => a.id !== id));
-            Alert.alert('Success', 'Adjustment deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('adjustments').doc(id).delete();
+              Alert.alert('Success', 'Adjustment deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete adjustment');
+            }
           },
         },
       ]
@@ -245,6 +275,15 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
       )}
     </TouchableOpacity>
   );
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading adjustments...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

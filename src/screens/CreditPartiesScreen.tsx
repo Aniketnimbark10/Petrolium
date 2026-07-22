@@ -1,5 +1,5 @@
 // src/screens/CreditPartiesScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,81 +11,28 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, CreditParty } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type CreditPartiesScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'CreditParties'>;
 };
 
 const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation }) => {
+  const [parties, setParties] = useState<CreditParty[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [transactionModalVisible, setTransactionModalVisible] = useState(false);
   const [selectedParty, setSelectedParty] = useState<CreditParty | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [activeTab, setActiveTab] = useState<'debtor' | 'creditor'>('debtor');
- 
-  const [parties, setParties] = useState<CreditParty[]>([
-    {
-      id: '1',
-      name: 'Rajesh Transport',
-      phone: '9876543210',
-      address: '123, Transport Nagar, Mumbai',
-      totalCredit: 75000,
-      totalPaid: 30000,
-      balance: 45000,
-      status: 'active',
-      type: 'debtor',
-    },
-    {
-      id: '2',
-      name: 'Singh Logistics',
-      phone: '9876543211',
-      address: '456, Industrial Area, Mumbai',
-      totalCredit: 50000,
-      totalPaid: 22000,
-      balance: 28000,
-      status: 'active',
-      type: 'debtor',
-    },
-    {
-      id: '3',
-      name: 'Patel Enterprises',
-      phone: '9876543212',
-      address: '789, Business Park, Mumbai',
-      totalCredit: 35000,
-      totalPaid: 35000,
-      balance: 0,
-      status: 'inactive',
-      type: 'debtor',
-    },
-    {
-      id: 'c1',
-      name: 'Hindustan Petroleum Corp',
-      phone: '18002333555',
-      address: 'HPCL Headquarters, Petroleum House, Mumbai',
-      totalCredit: 500000,
-      totalPaid: 420000,
-      balance: 80000,
-      status: 'active',
-      type: 'creditor',
-    },
-    {
-      id: 'c2',
-      name: 'Indian Oil Corporation',
-      phone: '18002333999',
-      address: 'IOCL Refineries Division, Bandra East, Mumbai',
-      totalCredit: 800000,
-      totalPaid: 800000,
-      balance: 0,
-      status: 'active',
-      type: 'creditor',
-    },
-  ]);
  
   const [newParty, setNewParty] = useState({
     name: '',
@@ -100,6 +47,44 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
     type: 'credit',
     note: '',
   });
+
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const unsubscribe = firestore()
+      .collection('creditParties')
+      .orderBy('name', 'asc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: CreditParty[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            name: data.name || '',
+            phone: data.phone || '',
+            address: data.address || '',
+            totalCredit: Number(data.totalCredit || 0),
+            totalPaid: Number(data.totalPaid || 0),
+            balance: Number(data.balance || 0),
+            status: data.status || 'active',
+            type: data.type || 'debtor',
+          });
+        });
+        setParties(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
 
   const handleOpenAddModal = () => {
     setNewParty({
@@ -118,39 +103,64 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
     { id: 'inactive', label: 'Inactive' },
   ];
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('creditParties').orderBy('name', 'asc').get();
+      const list: CreditParty[] = [];
+      snap.forEach((doc: any) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          name: data.name || '',
+          phone: data.phone || '',
+          address: data.address || '',
+          totalCredit: Number(data.totalCredit || 0),
+          totalPaid: Number(data.totalPaid || 0),
+          balance: Number(data.balance || 0),
+          status: data.status || 'active',
+          type: data.type || 'debtor',
+        });
+      });
+      setParties(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const handleAddParty = () => {
+  const handleAddParty = async () => {
     if (!newParty.name || !newParty.phone || !newParty.address) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
 
-    const party: CreditParty = {
-      id: Date.now().toString(),
-      name: newParty.name,
-      phone: newParty.phone,
-      address: newParty.address,
-      totalCredit: 0,
-      totalPaid: 0,
-      balance: 0,
-      status: 'active',
-      type: newParty.type,
-    };
+    try {
+      await firestore().collection('creditParties').add({
+        name: newParty.name,
+        phone: newParty.phone,
+        address: newParty.address,
+        creditLimit: parseFloat(newParty.creditLimit) || 0,
+        type: newParty.type,
+        totalCredit: 0,
+        totalPaid: 0,
+        balance: 0,
+        status: 'active',
+      });
 
-    setParties([party, ...parties]);
-    setModalVisible(false);
-    setNewParty({
-      name: '',
-      phone: '',
-      address: '',
-      creditLimit: '',
-      type: 'debtor',
-    });
-    Alert.alert('Success', `${newParty.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
+      setModalVisible(false);
+      setNewParty({
+        name: '',
+        phone: '',
+        address: '',
+        creditLimit: '',
+        type: 'debtor',
+      });
+      Alert.alert('Success', `${newParty.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add party');
+    }
   };
 
   const handleAddTransaction = () => {
@@ -160,27 +170,48 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
       return;
     }
 
-    const amount = parseFloat(transaction.amount);
-    let updatedParty = { ...selectedParty };
+    const amount = parseFloat(transaction.amount) || 0;
+    let totalCredit = selectedParty.totalCredit || 0;
+    let totalPaid = selectedParty.totalPaid || 0;
+    let balance = selectedParty.balance || 0;
 
     if (transaction.type === 'credit') {
-      updatedParty.totalCredit += amount;
-      updatedParty.balance += amount;
+      totalCredit += amount;
+      balance += amount;
     } else {
-      updatedParty.totalPaid += amount;
-      updatedParty.balance -= amount;
+      totalPaid += amount;
+      balance -= amount;
     }
 
-    setParties(parties.map(p =>
-      p.id === selectedParty.id ? updatedParty : p
-    ));
+    Alert.alert(
+      'Add Transaction',
+      'Are you sure you want to log this transaction?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Confirm',
+          onPress: async () => {
+            try {
+              await firestore().collection('creditParties').doc(selectedParty.id).update({
+                totalCredit,
+                totalPaid,
+                balance,
+              });
 
-    setTransactionModalVisible(false);
-    setTransaction({ amount: '', type: 'credit', note: '' });
-    Alert.alert('Success', 'Transaction added successfully');
+              setTransactionModalVisible(false);
+              setTransaction({ amount: '', type: 'credit', note: '' });
+              Alert.alert('Success', 'Transaction added successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to log transaction');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleToggleStatus = (party: CreditParty) => {
+    const nextStatus = party.status === 'active' ? 'inactive' : 'active';
     Alert.alert(
       `${party.status === 'active' ? 'Deactivate' : 'Activate'} Party`,
       `Are you sure you want to ${party.status === 'active' ? 'deactivate' : 'activate'} ${party.name}?`,
@@ -188,13 +219,15 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
-          onPress: () => {
-            setParties(parties.map(p =>
-              p.id === party.id
-                ? { ...p, status: p.status === 'active' ? 'inactive' : 'active' }
-                : p
-            ));
-            Alert.alert('Success', `Party ${party.status === 'active' ? 'deactivated' : 'activated'} successfully`);
+          onPress: async () => {
+            try {
+              await firestore().collection('creditParties').doc(party.id).update({
+                status: nextStatus,
+              });
+              Alert.alert('Success', `Party ${party.status === 'active' ? 'deactivated' : 'activated'} successfully`);
+            } catch (err) {
+              Alert.alert('Error', 'Failed to update party status');
+            }
           },
         },
       ]
@@ -210,9 +243,13 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setParties(parties.filter(p => p.id !== id));
-            Alert.alert('Success', 'Party deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('creditParties').doc(id).delete();
+              Alert.alert('Success', 'Party deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete party');
+            }
           },
         },
       ]
@@ -312,6 +349,15 @@ const CreditPartiesScreen: React.FC<CreditPartiesScreenProps> = ({ navigation })
       </TouchableOpacity>
     </TouchableOpacity>
   );
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading credit parties...</Text>
+      </View>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>

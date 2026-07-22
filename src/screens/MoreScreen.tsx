@@ -12,12 +12,16 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import auth from '@react-native-firebase/auth';
 
 type MoreScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
 };
 
 const MoreScreen: React.FC<MoreScreenProps> = ({ navigation }) => {
+  const currentUser = auth().currentUser;
+  const userEmail = currentUser?.email || 'manager@petrolium.com';
+
   const menuItems = [
     {
       id: 'reports',
@@ -87,8 +91,15 @@ const MoreScreen: React.FC<MoreScreenProps> = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>More</Text>
-        <Text style={styles.headerSubtitle}>Access all features</Text>
+        <View style={styles.profileSection}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{userEmail.charAt(0).toUpperCase()}</Text>
+          </View>
+          <View style={styles.profileText}>
+            <Text style={styles.headerTitle}>More Options</Text>
+            <Text style={styles.userEmail}>{userEmail}</Text>
+          </View>
+        </View>
       </View>
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
@@ -120,7 +131,14 @@ const MoreScreen: React.FC<MoreScreenProps> = ({ navigation }) => {
                   {
                     text: 'Logout',
                     style: 'destructive',
-                    onPress: () => navigation.replace('Login'),
+                    onPress: async () => {
+                      try {
+                        await auth().signOut();
+                        navigation.replace('Login');
+                      } catch (err) {
+                        Alert.alert('Error', 'Failed to sign out');
+                      }
+                    },
                   },
                 ]
               );
@@ -142,17 +160,38 @@ const styles = StyleSheet.create({
   },
   header: {
     paddingHorizontal: 20,
-    paddingTop: 20,
+    paddingTop: 16,
     paddingBottom: 16,
     backgroundColor: '#ffffff',
-    marginTop: 10
+    marginTop: 10,
+  },
+  profileSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  avatar: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#1a237e',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#ffffff',
+  },
+  profileText: {
+    flex: 1,
   },
   headerTitle: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: 'bold',
     color: '#1a237e',
   },
-  headerSubtitle: {
+  userEmail: {
     fontSize: 14,
     color: '#666',
     marginTop: 2,

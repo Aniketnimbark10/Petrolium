@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
+import { auth } from '../services/firebase';
 
 type SplashScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Splash'>;
@@ -34,8 +35,13 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ navigation }) => {
     ]).start();
 
     setTimeout(() => {
-      navigation.replace('Login');
-    }, 3000);
+      const currentUser = auth().currentUser;
+      if (currentUser) {
+        navigation.replace('MainTabs');
+      } else {
+        navigation.replace('Login');
+      }
+    }, 2000);
   }, []);
 
   return (

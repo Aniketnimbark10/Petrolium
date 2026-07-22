@@ -17,175 +17,180 @@ import { RootStackParamList } from '../types/navigation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { auth, seedDatabase } from '../services/firebase';
 
 type LoginScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Login'>;
 };
 
 const LoginScreen: React.FC<LoginScreenProps> = ({ navigation }) => {
-  const [mobileNumber, setMobileNumber] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // src/screens/LoginScreen.tsx (Updated navigation)
-  // Replace the handleLogin function with this:
-
   const handleLogin = async () => {
-    // if (!mobileNumber || !password) {
-    //   Alert.alert('Error', 'Please fill all fields');
-    //   return;
-    // }
+    if (!email || !password) {
+      Alert.alert('Error', 'Please fill all fields');
+      return;
+    }
 
     setIsLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (isSignUp) {
+        await auth().createUserWithEmailAndPassword(email.trim(), password);
+        await seedDatabase();
+        Alert.alert('Success', 'Manager account created and seeded successfully!');
+      } else {
+        await auth().signInWithEmailAndPassword(email.trim(), password);
+        await seedDatabase();
+      }
 
       if (rememberMe) {
         await AsyncStorage.setItem('userCredentials', JSON.stringify({
-          mobileNumber,
+          email,
           password,
         }));
       }
 
-      // Navigate to MainTabs instead of Dashboard
       navigation.replace('MainTabs');
-    } catch (error) {
-      Alert.alert('Error', 'Login failed. Please try again.');
+    } catch (error: any) {
+      console.log("error", error);
+      console.log("error", error?.response);
+      let errMsg = 'Authentication failed. Please try again.';
+      if (error.code === 'auth/email-already-in-use') {
+        errMsg = 'That email address is already in use!';
+      } else if (error.code === 'auth/invalid-email') {
+        errMsg = 'That email address is invalid!';
+      } else if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password') {
+        errMsg = 'Invalid email or password.';
+      }
+      Alert.alert('Authentication Error', errMsg);
     } finally {
       setIsLoading(false);
     }
   };
+
   return (
     <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.logoHeaderContainer}>
-          <View style={styles.logoBadge}>
-            <Icon name="explore" size={32} color="#1a237e" />
-          </View>
-          <Text style={styles.logoBrandText}>NICHE</Text>
-          <Text style={styles.logoSubtext}>Petroleum Solutions</Text>
-        </View>
-
-        <View style={styles.header}>
-          <Text style={styles.welcomeText}>Hello, Manager</Text>
-          <Text style={styles.title}>Welcome Back!</Text>
-          <Text style={styles.subtitle}>Login to continue</Text>
-        </View>
-
-        <View style={styles.form}>
-          <View style={styles.inputContainer}>
-            <Icon name="phone" size={24} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Mobile Number"
-              value={mobileNumber}
-              onChangeText={setMobileNumber}
-              keyboardType="phone-pad"
-              maxLength={10}
-            />
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.logoHeaderContainer}>
+            <View style={styles.logoBadge}>
+              <Icon name="explore" size={32} color="#1a237e" />
+            </View>
+            <Text style={styles.logoBrandText}>NICHE</Text>
+            <Text style={styles.logoSubtext}>Petroleum Solutions</Text>
           </View>
 
-          <View style={styles.inputContainer}>
-            <Icon name="lock" size={24} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPassword}
-            />
+          <View style={styles.header}>
+            <Text style={styles.welcomeText}>Hello, Manager</Text>
+            <Text style={styles.title}>{isSignUp ? 'Create Account' : 'Welcome Back!'}</Text>
+            <Text style={styles.subtitle}>{isSignUp ? 'Sign up to continue' : 'Login to continue'}</Text>
+          </View>
+
+          <View style={styles.form}>
+            <View style={styles.inputContainer}>
+              <Icon name="email" size={24} color="#666" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Email Address"
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={styles.inputContainer}>
+              <Icon name="lock" size={24} color="#666" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Password"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword(!showPassword)}
+                style={styles.eyeIcon}
+              >
+                <Icon
+                  name={showPassword ? 'visibility' : 'visibility-off'}
+                  size={24}
+                  color="#666"
+                />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.rememberContainer}>
+              <View style={styles.rememberMe}>
+                <Switch
+                  value={rememberMe}
+                  onValueChange={setRememberMe}
+                  trackColor={{ false: '#ddd', true: '#1a237e' }}
+                />
+                <Text style={styles.rememberText}>Remember me</Text>
+              </View>
+              <TouchableOpacity>
+                <Text style={styles.forgotText}>Forgot Password?</Text>
+              </TouchableOpacity>
+            </View>
+
             <TouchableOpacity
-              onPress={() => setShowPassword(!showPassword)}
-              style={styles.eyeIcon}
+              style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+              onPress={handleLogin}
+              disabled={isLoading}
             >
-              <Icon
-                name={showPassword ? 'visibility' : 'visibility-off'}
-                size={24}
-                color="#666"
-              />
+              <Text style={styles.loginButtonText}>
+                {isLoading ? (isSignUp ? 'Creating Account...' : 'Logging in...') : (isSignUp ? 'Sign Up' : 'Login')}
+              </Text>
             </TouchableOpacity>
-          </View>
 
-          <View style={styles.rememberContainer}>
-            <View style={styles.rememberMe}>
-              <Switch
-                value={rememberMe}
-                onValueChange={setRememberMe}
-                trackColor={{ false: '#ddd', true: '#1a237e' }}
-              />
-              <Text style={styles.rememberText}>Remember me</Text>
+            <View style={styles.signupContainer}>
+              <Text style={styles.signupText}>
+                {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+              </Text>
+              <TouchableOpacity onPress={() => setIsSignUp(!isSignUp)}>
+                <Text style={styles.signupLink}>
+                  {isSignUp ? 'Login' : 'Sign Up'}
+                </Text>
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity>
-              <Text style={styles.forgotText}>Forgot Password?</Text>
-            </TouchableOpacity>
-          </View>
 
-          <TouchableOpacity
-            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
-          >
-            <Text style={styles.loginButtonText}>
-              {isLoading ? 'Logging in...' : 'Login'}
-            </Text>
-          </TouchableOpacity>
-
-          <View style={styles.outletsSection}>
-            <Text style={styles.outletsTitle}>COMPATIBLE OUTLETS</Text>
-            <View style={styles.outletsGrid}>
-              <View style={[styles.outletBadge, { borderColor: '#1565c0' }]}>
-                <Text style={[styles.outletText, { color: '#1565c0' }]}>HPCL</Text>
-              </View>
-              <View style={[styles.outletBadge, { borderColor: '#0d47a1' }]}>
-                <Text style={[styles.outletText, { color: '#0d47a1' }]}>BPCL</Text>
-              </View>
-              <View style={[styles.outletBadge, { borderColor: '#ff6f00' }]}>
-                <Text style={[styles.outletText, { color: '#ff6f00' }]}>IOCL</Text>
-              </View>
-              <View style={[styles.outletBadge, { borderColor: '#00695c' }]}>
-                <Text style={[styles.outletText, { color: '#00695c' }]}>JIO-BP</Text>
-              </View>
-              <View style={[styles.outletBadge, { borderColor: '#e65100' }]}>
-                <Text style={[styles.outletText, { color: '#e65100' }]}>NAYARA</Text>
-              </View>
-              <View style={[styles.outletBadge, { borderColor: '#2e7d32' }]}>
-                <Text style={[styles.outletText, { color: '#2e7d32' }]}>GUJARAT GAS</Text>
+            <View style={styles.outletsSection}>
+              <Text style={styles.outletsTitle}>COMPATIBLE OUTLETS</Text>
+              <View style={styles.outletsGrid}>
+                <View style={[styles.outletBadge, { borderColor: '#1565c0' }]}>
+                  <Text style={[styles.outletText, { color: '#1565c0' }]}>HPCL</Text>
+                </View>
+                <View style={[styles.outletBadge, { borderColor: '#0d47a1' }]}>
+                  <Text style={[styles.outletText, { color: '#0d47a1' }]}>BPCL</Text>
+                </View>
+                <View style={[styles.outletBadge, { borderColor: '#ff6f00' }]}>
+                  <Text style={[styles.outletText, { color: '#ff6f00' }]}>IOCL</Text>
+                </View>
+                <View style={[styles.outletBadge, { borderColor: '#00695c' }]}>
+                  <Text style={[styles.outletText, { color: '#00695c' }]}>JIO-BP</Text>
+                </View>
+                <View style={[styles.outletBadge, { borderColor: '#e65100' }]}>
+                  <Text style={[styles.outletText, { color: '#e65100' }]}>NAYARA</Text>
+                </View>
+                <View style={[styles.outletBadge, { borderColor: '#2e7d32' }]}>
+                  <Text style={[styles.outletText, { color: '#2e7d32' }]}>GUJARAT GAS</Text>
+                </View>
               </View>
             </View>
           </View>
-
-          {/* <View style={styles.divider}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or login with</Text>
-            <View style={styles.dividerLine} />
-          </View> */}
-
-          {/* <View style={styles.socialContainer}>
-            <TouchableOpacity style={styles.socialButton}>
-              <Icon name="fingerprint" size={28} color="#1a237e" />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.socialButton}>
-              <Icon name="face" size={28} color="#1a237e" />
-            </TouchableOpacity>
-          </View> */}
-
-          {/* <View style={styles.signupContainer}>
-            <Text style={styles.signupText}>Don't have an account? </Text>
-            <TouchableOpacity>
-              <Text style={styles.signupLink}>Sign Up</Text>
-            </TouchableOpacity>
-          </View> */}
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
-  </SafeAreaView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 };
 

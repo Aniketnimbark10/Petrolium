@@ -12,11 +12,14 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type DailyRegisterScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -34,39 +37,8 @@ interface RegisterSummary {
 }
 
 const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation }) => {
-  const [registers, setRegisters] = useState<RegisterSummary[]>([
-    {
-      id: '1',
-      date: '2026-06-22',
-      shift: 'Morning',
-      totalSales: 65400,
-      totalExpenses: 2800,
-      netCollection: 62600,
-      status: 'open',
-      entries: 45,
-    },
-    {
-      id: '2',
-      date: '2026-06-21',
-      shift: 'Evening',
-      totalSales: 48750,
-      totalExpenses: 2150,
-      netCollection: 46600,
-      status: 'closed',
-      entries: 32,
-    },
-    {
-      id: '3',
-      date: '2026-06-20',
-      shift: 'Full Day',
-      totalSales: 114150,
-      totalExpenses: 4950,
-      netCollection: 109200,
-      status: 'closed',
-      entries: 77,
-    },
-  ]);
-
+  const [registers, setRegisters] = useState<RegisterSummary[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [searchQuery, setSearchQuery] = useState('');
@@ -77,9 +49,67 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
     openingCash: '',
   });
 
-  const onRefresh = () => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const unsubscribe = firestore()
+      .collection('registers')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: RegisterSummary[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            date: data.date || '',
+            shift: data.shift || '',
+            totalSales: Number(data.totalSales || 0),
+            totalExpenses: Number(data.totalExpenses || 0),
+            netCollection: Number(data.netCollection || 0),
+            status: data.status || 'open',
+            entries: Number(data.entries || 0),
+          });
+        });
+        setRegisters(list);
+        setLoading(false);
+      }, (error) => {
+        console.error('Error fetching registers:', error);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('registers').orderBy('date', 'desc').get();
+      const list: RegisterSummary[] = [];
+      snap.forEach((doc) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          date: data.date,
+          shift: data.shift,
+          totalSales: data.totalSales || 0,
+          totalExpenses: data.totalExpenses || 0,
+          netCollection: data.netCollection || 0,
+          status: data.status || 'open',
+          entries: data.entries || 0,
+        });
+      });
+      setRegisters(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleCreateRegister = () => {
@@ -99,8 +129,13 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
         {
           text: 'Close',
           style: 'destructive',
-          onPress: () => {
-            Alert.alert('Success', 'Register closed successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('registers').doc(registerId).update({ status: 'closed' });
+              Alert.alert('Success', 'Register closed successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to close register');
+            }
           },
         },
       ]
@@ -159,6 +194,19 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
     </TouchableOpacity>
   );
 
+  const openRegisters = registers.filter(r => r.status === 'open').length;
+  const totalSales = registers.reduce((sum, r) => sum + r.totalSales, 0);
+  const totalNet = registers.reduce((sum, r) => sum + r.netCollection, 0);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading registers...</Text>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
@@ -189,15 +237,15 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
       <View style={styles.summaryCards}>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Open Registers</Text>
-          <Text style={styles.summaryValue}>1</Text>
+          <Text style={styles.summaryValue}>{openRegisters}</Text>
         </View>
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>Total Sales</Text>
-          <Text style={styles.summaryValue}>₹1,14,150</Text>
+          <Text style={styles.summaryValue}>₹{totalSales.toLocaleString()}</Text>
         </View>
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Total Collection</Text>
-          <Text style={styles.summaryValue}>₹1,09,200</Text>
+          <Text style={styles.summaryLabel}>Total Net</Text>
+          <Text style={styles.summaryValue}>₹{totalNet.toLocaleString()}</Text>
         </View>
       </View>
 

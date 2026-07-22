@@ -12,12 +12,14 @@ import {
   TextInput,
   RefreshControl,
   Dimensions,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, RegisterEntry } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { LineChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
 
 type RegisterDetailScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'RegisterDetail'>;
@@ -31,70 +33,10 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<RegisterEntry | null>(null);
   const [activeTab, setActiveTab] = useState('entries');
+  const [loading, setLoading] = useState(true);
 
-  const [register, setRegister] = useState({
-    id: registerId,
-    date: '2026-06-22',
-    shift: 'Morning',
-    openingCash: 25000,
-    closingCash: 87600,
-    totalSales: 65400,
-    totalExpenses: 2800,
-    netCollection: 62600,
-    status: 'open' as 'open' | 'closed',
-    entries: 45,
-    openingReading: 12450,
-    closingReading: 12780,
-    notes: 'Regular day with good sales',
-  });
-
-  const [entries, setEntries] = useState<RegisterEntry[]>([
-    {
-      id: '1',
-      time: '09:30 AM',
-      vehicleNumber: 'MH-01-AB-1234',
-      fuelType: 'Petrol',
-      liters: 25.5,
-      amount: 1785,
-      paymentMode: 'Cash',
-    },
-    {
-      id: '2',
-      time: '09:45 AM',
-      vehicleNumber: 'MH-02-CD-5678',
-      fuelType: 'Diesel',
-      liters: 40.0,
-      amount: 3600,
-      paymentMode: 'UPI',
-    },
-    {
-      id: '3',
-      time: '10:15 AM',
-      vehicleNumber: 'MH-03-EF-9012',
-      fuelType: 'Petrol',
-      liters: 12.0,
-      amount: 840,
-      paymentMode: 'Card',
-    },
-    {
-      id: '4',
-      time: '10:30 AM',
-      vehicleNumber: 'MH-04-GH-3456',
-      fuelType: 'CNG',
-      liters: 8.5,
-      amount: 680,
-      paymentMode: 'HP Pay',
-    },
-    {
-      id: '5',
-      time: '11:00 AM',
-      vehicleNumber: 'MH-05-IJ-7890',
-      fuelType: 'Diesel',
-      liters: 55.0,
-      amount: 4950,
-      paymentMode: 'Credit',
-    },
-  ]);
+  const [register, setRegister] = useState<any>(null);
+  const [entries, setEntries] = useState<RegisterEntry[]>([]);
 
   const [newEntry, setNewEntry] = useState({
     vehicleNumber: '',
@@ -112,37 +54,139 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
     dateRange: 'Today',
   });
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+  useEffect(() => {
+    // Listen to parent register doc
+    const unsubRegister = firestore()
+      .collection('registers')
+      .doc(registerId)
+      .onSnapshot((doc: any) => {
+        if (doc && doc.exists) {
+          setRegister({ id: doc.id, ...doc.data() });
+        }
+      });
+
+    // Listen to entries sub-collection
+    const unsubEntries = firestore()
+      .collection('registers')
+      .doc(registerId)
+      .collection('entries')
+      .onSnapshot((snapshot: any) => {
+        if (!snapshot) return;
+        const list: RegisterEntry[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            time: data.time || '',
+            vehicleNumber: data.vehicleNumber || '',
+            fuelType: data.fuelType || 'Petrol',
+            liters: Number(data.liters || 0),
+            amount: Number(data.amount || 0),
+            paymentMode: data.paymentMode || 'Cash',
+          });
+        });
+        setEntries(list);
+        setLoading(false);
+      }, (error: any) => {
+        console.error('Error fetching entries:', error);
+        setLoading(false);
+      });
+
+    return () => {
+      unsubRegister();
+      unsubEntries();
+    };
+  }, [registerId]);
+
+  const updateRegisterTotals = async (currentEntries: RegisterEntry[]) => {
+    if (!register) return;
+    const totalSales = currentEntries.reduce((sum, e) => sum + e.amount, 0);
+    const totalExpenses = register.totalExpenses || 0;
+    const netCollection = totalSales - totalExpenses;
+    const closingCash = (register.openingCash || 0) + netCollection;
+    const entriesCount = currentEntries.length;
+
+    try {
+      await firestore()
+        .collection('registers')
+        .doc(registerId)
+        .update({
+          totalSales,
+          netCollection,
+          closingCash,
+          entries: entriesCount,
+        });
+    } catch (err) {
+      console.error('Error updating register totals:', err);
+    }
   };
 
-  const handleAddEntry = () => {
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const snap = await firestore()
+        .collection('registers')
+        .doc(registerId)
+        .collection('entries')
+        .get();
+      const list: RegisterEntry[] = [];
+      snap.forEach((doc: any) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          time: data.time || '',
+          vehicleNumber: data.vehicleNumber || '',
+          fuelType: data.fuelType || 'Petrol',
+          liters: Number(data.liters || 0),
+          amount: Number(data.amount || 0),
+          paymentMode: data.paymentMode || 'Cash',
+        });
+      });
+      setEntries(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleAddEntry = async () => {
     if (!newEntry.vehicleNumber || !newEntry.liters || !newEntry.amount) {
       Alert.alert('Error', 'Please fill all fields');
       return;
     }
 
-    const entry: RegisterEntry = {
-      id: Date.now().toString(),
+    const entryData = {
       time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
       vehicleNumber: newEntry.vehicleNumber,
       fuelType: newEntry.fuelType,
-      liters: parseFloat(newEntry.liters),
-      amount: parseFloat(newEntry.amount),
-      paymentMode: newEntry.paymentMode as RegisterEntry['paymentMode'],
+      liters: parseFloat(newEntry.liters) || 0,
+      amount: parseFloat(newEntry.amount) || 0,
+      paymentMode: newEntry.paymentMode,
     };
 
-    setEntries([entry, ...entries]);
-    setModalVisible(false);
-    setNewEntry({
-      vehicleNumber: '',
-      fuelType: 'Petrol',
-      liters: '',
-      amount: '',
-      paymentMode: 'Cash',
-    });
-    Alert.alert('Success', 'Entry added successfully');
+    try {
+      const docRef = await firestore()
+        .collection('registers')
+        .doc(registerId)
+        .collection('entries')
+        .add(entryData);
+
+      const tempEntry = { id: docRef.id, ...entryData } as RegisterEntry;
+      await updateRegisterTotals([tempEntry, ...entries]);
+
+      setModalVisible(false);
+      setNewEntry({
+        vehicleNumber: '',
+        fuelType: 'Petrol',
+        liters: '',
+        amount: '',
+        paymentMode: 'Cash',
+      });
+      Alert.alert('Success', 'Entry added successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add entry');
+    }
   };
 
   const handleDeleteEntry = (id: string) => {
@@ -154,9 +198,20 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setEntries(entries.filter(entry => entry.id !== id));
-            Alert.alert('Success', 'Entry deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore()
+                .collection('registers')
+                .doc(registerId)
+                .collection('entries')
+                .doc(id)
+                .delete();
+
+              await updateRegisterTotals(entries.filter(e => e.id !== id));
+              Alert.alert('Success', 'Entry deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete entry');
+            }
           },
         },
       ]
@@ -172,10 +227,17 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
         {
           text: 'Close',
           style: 'destructive',
-          onPress: () => {
-            setRegister({ ...register, status: 'closed' });
-            Alert.alert('Success', 'Register closed successfully');
-            navigation.goBack();
+          onPress: async () => {
+            try {
+              await firestore()
+                .collection('registers')
+                .doc(registerId)
+                .update({ status: 'closed' });
+              Alert.alert('Success', 'Register closed successfully');
+              navigation.goBack();
+            } catch (err) {
+              Alert.alert('Error', 'Failed to close register');
+            }
           },
         },
       ]
@@ -459,7 +521,7 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
           )
             .sort((a: any, b: any) => b[1] - a[1])
             .slice(0, 5)
-            .map(([vehicle, amount]: [string, number], index) => (
+            .map(([vehicle, amount]: [string, any], index) => (
               <View key={vehicle} style={styles.topCustomerItem}>
                 <Text style={styles.topCustomerRank}>#{index + 1}</Text>
                 <Text style={styles.topCustomerVehicle}>{vehicle}</Text>
@@ -470,6 +532,15 @@ const RegisterDetailScreen: React.FC<RegisterDetailScreenProps> = ({ navigation,
       </View>
     );
   };
+
+  if (loading || !register) {
+    return (
+      <SafeAreaView style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]} edges={['top', 'bottom']}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading register details...</Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>

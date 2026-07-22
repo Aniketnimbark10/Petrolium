@@ -13,6 +13,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { auth } from '../services/firebase';
 
 type ProfileScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -29,8 +30,13 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
           text: 'Logout',
           style: 'destructive',
           onPress: async () => {
-            await AsyncStorage.removeItem('userCredentials');
-            navigation.replace('Login');
+            try {
+              await auth().signOut();
+              await AsyncStorage.removeItem('userCredentials');
+              navigation.replace('Login');
+            } catch (error) {
+              Alert.alert('Error', 'Logout failed. Please try again.');
+            }
           },
         },
       ]
@@ -62,7 +68,7 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
         </View>
         <Text style={styles.profileName}>Manager</Text>
         <Text style={styles.profileRole}>Petrol Pump Manager</Text>
-        <Text style={styles.profileEmail}>manager@dwarkeshpetroleum.com</Text>
+        <Text style={styles.profileEmail}>{auth().currentUser?.email || 'manager@dwarkeshpetroleum.com'}</Text>
         <Text style={styles.profilePhone}>+91 98765 43210</Text>
       </View>
 

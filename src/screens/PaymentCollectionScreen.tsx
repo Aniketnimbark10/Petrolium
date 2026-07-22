@@ -1,5 +1,5 @@
 // src/screens/PaymentCollectionScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,69 +11,31 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, PaymentCollection } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type PaymentCollectionScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'PaymentCollection'>;
 };
 
 const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navigation }) => {
+  const [payments, setPayments] = useState<PaymentCollection[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedPayment, setSelectedPayment] = useState<PaymentCollection | null>(null);
   const [activeFilter, setActiveFilter] = useState('all'); // all, pending, collected, verified
 
-  const [payments, setPayments] = useState<PaymentCollection[]>([
-    {
-      id: '1',
-      date: '2026-06-22',
-      time: '09:30 AM',
-      amount: 25000,
-      mode: 'Cash',
-      reference: 'CASH-001',
-      collectedBy: 'Rahul Sharma',
-      status: 'collected',
-    },
-    {
-      id: '2',
-      date: '2026-06-22',
-      time: '10:15 AM',
-      amount: 15800,
-      mode: 'UPI',
-      reference: 'UPI-20260622-001',
-      collectedBy: 'Priya Patel',
-      status: 'pending',
-    },
-    {
-      id: '3',
-      date: '2026-06-21',
-      time: '04:30 PM',
-      amount: 32000,
-      mode: 'Card',
-      reference: 'CARD-001',
-      collectedBy: 'Rahul Sharma',
-      status: 'verified',
-    },
-    {
-      id: '4',
-      date: '2026-06-21',
-      time: '11:45 AM',
-      amount: 12000,
-      mode: 'HP Pay',
-      reference: 'HP-20260621-001',
-      collectedBy: 'Priya Patel',
-      status: 'collected',
-    },
-  ]);
-
   const [newPayment, setNewPayment] = useState({
     amount: '',
     mode: 'Cash',
     reference: '',
-    collectedBy: '',
+    collectedBy: 'Rahul Sharma',
   });
 
   const paymentModes = ['Cash', 'UPI', 'Card', 'HP Pay', 'DT Plus'];
@@ -84,32 +46,92 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
     { id: 'verified', label: 'Verified' },
   ];
 
-  const onRefresh = () => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const unsubscribe = firestore()
+      .collection('paymentCollections')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: PaymentCollection[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            date: data.date || '',
+            time: data.time || '',
+            amount: Number(data.amount || 0),
+            mode: data.mode || 'Cash',
+            reference: data.reference || '',
+            collectedBy: data.collectedBy || '',
+            status: data.status || 'pending',
+          });
+        });
+        setPayments(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('paymentCollections').orderBy('date', 'desc').get();
+      const list: PaymentCollection[] = [];
+      snap.forEach((doc: any) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          date: data.date || '',
+          time: data.time || '',
+          amount: Number(data.amount || 0),
+          mode: data.mode || 'Cash',
+          reference: data.reference || '',
+          collectedBy: data.collectedBy || '',
+          status: data.status || 'pending',
+        });
+      });
+      setPayments(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const handleAddPayment = () => {
+  const handleAddPayment = async () => {
     if (!newPayment.amount || !newPayment.collectedBy) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
 
-    const payment: PaymentCollection = {
-      id: Date.now().toString(),
-      date: new Date().toISOString().split('T')[0],
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      amount: parseFloat(newPayment.amount),
-      mode: newPayment.mode as PaymentCollection['mode'],
-      reference: newPayment.reference || `PAY-${Date.now()}`,
-      collectedBy: newPayment.collectedBy,
-      status: 'pending',
-    };
+    try {
+      await firestore().collection('paymentCollections').add({
+        date: new Date().toISOString().split('T')[0],
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        amount: parseFloat(newPayment.amount) || 0,
+        mode: newPayment.mode,
+        reference: newPayment.reference || `PAY-${Date.now()}`,
+        collectedBy: newPayment.collectedBy,
+        status: 'collected', // default status on manual add is collected
+      });
 
-    setPayments([payment, ...payments]);
-    setModalVisible(false);
-    setNewPayment({ amount: '', mode: 'Cash', reference: '', collectedBy: '' });
-    Alert.alert('Success', 'Payment collected successfully');
+      setModalVisible(false);
+      setNewPayment({ amount: '', mode: 'Cash', reference: '', collectedBy: 'Rahul Sharma' });
+      Alert.alert('Success', 'Payment collected successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add payment collection');
+    }
   };
 
   const handleVerifyPayment = (id: string) => {
@@ -120,11 +142,13 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Verify',
-          onPress: () => {
-            setPayments(payments.map(p => 
-              p.id === id ? { ...p, status: 'verified' as const } : p
-            ));
-            Alert.alert('Success', 'Payment verified successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('paymentCollections').doc(id).update({ status: 'verified' });
+              Alert.alert('Success', 'Payment verified successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to verify payment');
+            }
           },
         },
       ]
@@ -140,9 +164,13 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setPayments(payments.filter(p => p.id !== id));
-            Alert.alert('Success', 'Payment deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('paymentCollections').doc(id).delete();
+              Alert.alert('Success', 'Payment deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete payment');
+            }
           },
         },
       ]
@@ -241,6 +269,15 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
       )}
     </TouchableOpacity>
   );
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading collections...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>

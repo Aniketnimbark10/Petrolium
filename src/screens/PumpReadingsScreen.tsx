@@ -1,5 +1,5 @@
 // src/screens/PumpReadingsScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,43 +11,22 @@ import {
   Alert,
   TextInput,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { PumpReading } from '../types/navigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
 
 type PumpReadingsScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
 };
 
 const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) => {
-  const [readings, setReadings] = useState<PumpReading[]>([
-    {
-      id: '1',
-      pumpNumber: 'P-01',
-      fuelType: 'Petrol',
-      openingReading: 12450,
-      closingReading: 12780,
-      totalSales: 330,
-      date: '2026-06-22',
-      time: '09:00 AM',
-      status: 'verified',
-    },
-    {
-      id: '2',
-      pumpNumber: 'P-02',
-      fuelType: 'Diesel',
-      openingReading: 8950,
-      closingReading: 9160,
-      totalSales: 210,
-      date: '2026-06-22',
-      time: '09:15 AM',
-      status: 'pending',
-    },
-  ]);
-
+  const [readings, setReadings] = useState<PumpReading[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedPump, setSelectedPump] = useState('');
@@ -60,6 +39,40 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
   const pumps = ['P-01', 'P-02', 'P-03', 'P-04', 'P-05', 'P-06'];
   const [nozzles, setNozzles] = useState(['Petrol', 'Diesel', 'Power', 'Turbo', 'CNG']);
   const [manualNozzleInput, setManualNozzleInput] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('pumpReadings')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: PumpReading[] = [];
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            pumpNumber: data.pumpNumber || '',
+            fuelType: data.fuelType || 'Petrol',
+            openingReading: Number(data.openingReading || 0),
+            closingReading: Number(data.closingReading || 0),
+            totalSales: Number(data.totalSales || 0),
+            date: data.date || '',
+            time: data.time || '',
+            status: data.status || 'pending',
+          });
+        });
+        setReadings(list);
+        setLoading(false);
+      }, (error) => {
+        console.error('Error fetching pump readings:', error);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, []);
 
   const handleAddCustomNozzle = () => {
     if (!manualNozzleInput.trim()) {
@@ -78,42 +91,66 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
     Alert.alert('Success', `Custom nozzle "${newNozzleName}" added successfully`);
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('pumpReadings').orderBy('date', 'desc').get();
+      const list: PumpReading[] = [];
+      snap.forEach((doc) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          pumpNumber: data.pumpNumber || '',
+          fuelType: data.fuelType || 'Petrol',
+          openingReading: Number(data.openingReading || 0),
+          closingReading: Number(data.closingReading || 0),
+          totalSales: Number(data.totalSales || 0),
+          date: data.date || '',
+          time: data.time || '',
+          status: data.status || 'pending',
+        });
+      });
+      setReadings(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const handleAddReading = () => {
+  const handleAddReading = async () => {
     if (!selectedPump || !readingData.openingReading || !readingData.closingReading) {
       Alert.alert('Error', 'Please fill all fields');
       return;
     }
 
-    const opening = parseFloat(readingData.openingReading);
-    const closing = parseFloat(readingData.closingReading);
+    const opening = parseFloat(readingData.openingReading) || 0;
+    const closing = parseFloat(readingData.closingReading) || 0;
 
     if (closing <= opening) {
       Alert.alert('Error', 'Closing reading must be greater than opening reading');
       return;
     }
 
-    const newReading: PumpReading = {
-      id: Date.now().toString(),
-      pumpNumber: selectedPump,
-      fuelType: readingData.fuelType as 'Petrol' | 'Diesel' | 'CNG',
-      openingReading: opening,
-      closingReading: closing,
-      totalSales: closing - opening,
-      date: new Date().toISOString().split('T')[0],
-      time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-      status: 'pending',
-    };
+    try {
+      await firestore().collection('pumpReadings').add({
+        pumpNumber: selectedPump,
+        fuelType: readingData.fuelType,
+        openingReading: opening,
+        closingReading: closing,
+        totalSales: closing - opening,
+        date: new Date().toISOString().split('T')[0],
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        status: 'pending',
+      });
 
-    setReadings([newReading, ...readings]);
-    setModalVisible(false);
-    setSelectedPump('');
-    setReadingData({ openingReading: '', closingReading: '', fuelType: 'Petrol' });
-    Alert.alert('Success', 'Pump reading added successfully');
+      setModalVisible(false);
+      setSelectedPump('');
+      setReadingData({ openingReading: '', closingReading: '', fuelType: 'Petrol' });
+      Alert.alert('Success', 'Pump reading added successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add pump reading');
+    }
   };
 
   const handleVerifyReading = (id: string) => {
@@ -124,11 +161,13 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Verify',
-          onPress: () => {
-            setReadings(readings.map(r =>
-              r.id === id ? { ...r, status: 'verified' as const } : r
-            ));
-            Alert.alert('Success', 'Reading verified successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('pumpReadings').doc(id).update({ status: 'verified' });
+              Alert.alert('Success', 'Reading verified successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to verify reading');
+            }
           },
         },
       ]
@@ -188,6 +227,19 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
     </View>
   );
 
+  const activePumps = new Set(readings.map(r => r.pumpNumber)).size;
+  const totalSalesVolume = readings.reduce((sum, r) => sum + r.totalSales, 0);
+  const pendingReadingsCount = readings.filter(r => r.status === 'pending').length;
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading readings...</Text>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
@@ -207,16 +259,16 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
             <Text style={styles.statsValue}>6</Text>
           </View>
           <View style={styles.statsCard}>
-            <Text style={styles.statsLabel}>Active</Text>
-            <Text style={styles.statsValue}>5</Text>
+            <Text style={styles.statsLabel}>Active Today</Text>
+            <Text style={styles.statsValue}>{activePumps}</Text>
           </View>
           <View style={styles.statsCard}>
             <Text style={styles.statsLabel}>Total Sales</Text>
-            <Text style={styles.statsValue}>540L</Text>
+            <Text style={styles.statsValue}>{totalSalesVolume.toFixed(0)}L</Text>
           </View>
           <View style={styles.statsCard}>
             <Text style={styles.statsLabel}>Pending</Text>
-            <Text style={styles.statsValue}>1</Text>
+            <Text style={styles.statsValue}>{pendingReadingsCount}</Text>
           </View>
         </View>
       </ScrollView>

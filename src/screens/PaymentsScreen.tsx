@@ -1,5 +1,5 @@
 // src/screens/PaymentsScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,11 +11,13 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { firestore } from '../services/firebase';
 
 type PaymentsScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -23,6 +25,45 @@ type PaymentsScreenProps = {
 
 const PaymentsScreen: React.FC<PaymentsScreenProps> = ({ navigation }) => {
   const [activeTab, setActiveTab] = useState('collection');
+  const [totals, setTotals] = useState({
+    collection: 0,
+    expenses: 0,
+  });
+
+  useEffect(() => {
+    // Listen to payment collections to sum them up
+    const unsubPayments = firestore()
+      .collection('paymentCollections')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) return;
+        let sum = 0;
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          if (data.status === 'collected') {
+            sum += Number(data.amount || 0);
+          }
+        });
+        setTotals((prev) => ({ ...prev, collection: sum }));
+      });
+
+    // Listen to expenses to sum them up
+    const unsubExpenses = firestore()
+      .collection('expenses')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) return;
+        let sum = 0;
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          sum += Number(data.amount || 0);
+        });
+        setTotals((prev) => ({ ...prev, expenses: sum }));
+      });
+
+    return () => {
+      unsubPayments();
+      unsubExpenses();
+    };
+  }, []);
 
   const tabs = [
     { id: 'collection', label: 'Collection', icon: 'payment' },
@@ -70,17 +111,19 @@ const PaymentsScreen: React.FC<PaymentsScreenProps> = ({ navigation }) => {
       <View style={styles.summaryCard}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>Total Collection</Text>
-          <Text style={styles.summaryValue}>₹1,85,450</Text>
+          <Text style={styles.summaryValue}>₹{totals.collection.toLocaleString()}</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>Total Expenses</Text>
-          <Text style={[styles.summaryValue, styles.expenseValue]}>₹28,500</Text>
+          <Text style={[styles.summaryValue, styles.expenseValue]}>₹{totals.expenses.toLocaleString()}</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>Net Balance</Text>
-          <Text style={[styles.summaryValue, styles.netValue]}>₹1,56,950</Text>
+          <Text style={[styles.summaryValue, styles.netValue]}>
+            ₹{(totals.collection - totals.expenses).toLocaleString()}
+          </Text>
         </View>
       </View>
 
@@ -102,6 +145,8 @@ const PaymentsScreen: React.FC<PaymentsScreenProps> = ({ navigation }) => {
 
 // Payment Collection Tab
 const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const [payments, setPayments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [paymentData, setPaymentData] = useState({
     amount: '',
@@ -110,15 +155,58 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
   });
 
   const paymentModes = ['Cash', 'UPI', 'Card', 'HP Pay', 'DT Plus'];
-  const [payments, setPayments] = useState([
-    { id: '1', date: '2026-06-22', amount: 25000, mode: 'Cash', status: 'collected' },
-    { id: '2', date: '2026-06-22', amount: 15800, mode: 'UPI', status: 'pending' },
-  ]);
 
-  const handleAddPayment = () => {
-    Alert.alert('Success', 'Payment collected successfully');
-    setModalVisible(false);
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('paymentCollections')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: any[] = [];
+        snapshot.forEach((doc) => {
+          list.push({ id: doc.id, ...doc.data() });
+        });
+        setPayments(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleAddPayment = async () => {
+    if (!paymentData.amount) {
+      Alert.alert('Error', 'Please enter an amount');
+      return;
+    }
+
+    try {
+      await firestore().collection('paymentCollections').add({
+        amount: parseFloat(paymentData.amount) || 0,
+        mode: paymentData.mode,
+        reference: paymentData.reference,
+        status: 'collected',
+        date: new Date().toISOString().split('T')[0],
+        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        collectedBy: 'Manager',
+      });
+
+      Alert.alert('Success', 'Payment collected successfully');
+      setModalVisible(false);
+      setPaymentData({ amount: '', mode: 'Cash', reference: '' });
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save payment collection');
+    }
   };
+
+  if (loading) {
+    return <ActivityIndicator size="small" color="#1a237e" style={{ margin: 20 }} />;
+  }
 
   return (
     <View style={styles.tabContent}>
@@ -134,7 +222,7 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
           <View style={styles.paymentItem}>
             <View style={styles.paymentLeft}>
               <Text style={styles.paymentAmount}>₹{item.amount.toLocaleString()}</Text>
-              <Text style={styles.paymentDetails}>{item.mode} • {item.date}</Text>
+              <Text style={styles.paymentDetails}>{item.mode} • {item.date} {item.time}</Text>
             </View>
             <View style={[styles.paymentStatus,
             item.status === 'collected' ? styles.statusCollected : styles.statusPending
@@ -213,9 +301,11 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
 
 // Expenses Tab
 const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const [expenses, setExpenses] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [expenseData, setExpenseData] = useState({
-    category: '',
+    category: 'Electricity',
     description: '',
     amount: '',
     paymentMode: 'Cash',
@@ -225,15 +315,56 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
   const categories = ['Salary', 'Electricity', 'Water', 'Maintenance', 'Rent', 'Other'];
   const paymentModes = ['Cash', 'UPI', 'Card'];
 
-  const [expenses, setExpenses] = useState([
-    { id: '1', date: '2026-06-22', category: 'Electricity', amount: 8500, description: 'Monthly bill' },
-    { id: '2', date: '2026-06-21', category: 'Maintenance', amount: 3500, description: 'Pump repair' },
-  ]);
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('expenses')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: any[] = [];
+        snapshot.forEach((doc) => {
+          list.push({ id: doc.id, ...doc.data() });
+        });
+        setExpenses(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
 
-  const handleAddExpense = () => {
-    Alert.alert('Success', 'Expense added successfully');
-    setModalVisible(false);
+    return () => unsubscribe();
+  }, []);
+
+  const handleAddExpense = async () => {
+    if (!expenseData.amount || !expenseData.category) {
+      Alert.alert('Error', 'Please fill in category and amount');
+      return;
+    }
+
+    try {
+      await firestore().collection('expenses').add({
+        category: expenseData.category,
+        description: expenseData.description,
+        amount: parseFloat(expenseData.amount) || 0,
+        paymentMode: expenseData.paymentMode,
+        billNumber: expenseData.billNumber,
+        date: new Date().toISOString().split('T')[0],
+      });
+
+      Alert.alert('Success', 'Expense added successfully');
+      setModalVisible(false);
+      setExpenseData({ category: 'Electricity', description: '', amount: '', paymentMode: 'Cash', billNumber: '' });
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save expense');
+    }
   };
+
+  if (loading) {
+    return <ActivityIndicator size="small" color="#1a237e" style={{ margin: 20 }} />;
+  }
 
   return (
     <View style={styles.tabContent}>
@@ -352,6 +483,8 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 // Adjustments Tab
 const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const [adjustments, setAdjustments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [adjustmentData, setAdjustmentData] = useState({
     type: 'addition',
@@ -359,15 +492,56 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
     amount: '',
   });
 
-  const [adjustments, setAdjustments] = useState([
-    { id: '1', date: '2026-06-22', type: 'addition', reason: 'Cash deposit', amount: 10000, status: 'approved' },
-    { id: '2', date: '2026-06-21', type: 'deduction', reason: 'Shortage', amount: 500, status: 'pending' },
-  ]);
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('adjustments')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: any[] = [];
+        snapshot.forEach((doc) => {
+          list.push({ id: doc.id, ...doc.data() });
+        });
+        setAdjustments(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
 
-  const handleAddAdjustment = () => {
-    Alert.alert('Success', 'Adjustment added successfully');
-    setModalVisible(false);
+    return () => unsubscribe();
+  }, []);
+
+  const handleAddAdjustment = async () => {
+    if (!adjustmentData.amount || !adjustmentData.reason) {
+      Alert.alert('Error', 'Please fill in reason and amount');
+      return;
+    }
+
+    try {
+      await firestore().collection('adjustments').add({
+        type: adjustmentData.type,
+        reason: adjustmentData.reason,
+        amount: parseFloat(adjustmentData.amount) || 0,
+        status: 'approved',
+        approvedBy: 'Manager',
+        date: new Date().toISOString().split('T')[0],
+      });
+
+      Alert.alert('Success', 'Adjustment added successfully');
+      setModalVisible(false);
+      setAdjustmentData({ type: 'addition', reason: '', amount: '' });
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save adjustment');
+    }
   };
+
+  if (loading) {
+    return <ActivityIndicator size="small" color="#1a237e" style={{ margin: 20 }} />;
+  }
 
   return (
     <View style={styles.tabContent}>
@@ -494,6 +668,8 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 // Credit Parties Tab
 const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const [parties, setParties] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [activeTab, setActiveTab] = useState<'debtor' | 'creditor'>('debtor');
   const [partyData, setPartyData] = useState({
@@ -504,33 +680,60 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
     type: 'debtor' as 'debtor' | 'creditor',
   });
 
-  const [parties, setParties] = useState([
-    { id: '1', name: 'Rajesh Transport', phone: '9876543210', balance: 45000, totalCredit: 75000, totalPaid: 30000, type: 'debtor' },
-    { id: '2', name: 'Singh Logistics', phone: '9876543211', balance: 28000, totalCredit: 50000, totalPaid: 22000, type: 'debtor' },
-    { id: 'c1', name: 'Hindustan Petroleum Corp', phone: '18002333555', balance: 80000, totalCredit: 500000, totalPaid: 420000, type: 'creditor' },
-    { id: 'c2', name: 'Indian Oil Corporation', phone: '18002333999', balance: 0, totalCredit: 800000, totalPaid: 800000, type: 'creditor' },
-  ]);
+  useEffect(() => {
+    const unsubscribe = firestore()
+      .collection('creditParties')
+      .orderBy('name', 'asc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: any[] = [];
+        snapshot.forEach((doc) => {
+          list.push({ id: doc.id, ...doc.data() });
+        });
+        setParties(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
 
-  const handleAddParty = () => {
-    const newParty = {
-      id: Date.now().toString(),
-      name: partyData.name,
-      phone: partyData.phone,
-      balance: 0,
-      totalCredit: 0,
-      totalPaid: 0,
-      type: partyData.type,
-    };
-    setParties([...parties, newParty]);
-    Alert.alert('Success', `${partyData.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
-    setModalVisible(false);
-    setPartyData({
-      name: '',
-      phone: '',
-      address: '',
-      creditLimit: '',
-      type: 'debtor',
-    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleAddParty = async () => {
+    if (!partyData.name || !partyData.phone) {
+      Alert.alert('Error', 'Please fill name and phone number');
+      return;
+    }
+
+    try {
+      await firestore().collection('creditParties').add({
+        name: partyData.name,
+        phone: partyData.phone,
+        address: partyData.address,
+        creditLimit: parseFloat(partyData.creditLimit) || 0,
+        type: partyData.type,
+        balance: 0,
+        totalCredit: 0,
+        totalPaid: 0,
+        status: 'active',
+      });
+
+      Alert.alert('Success', `${partyData.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
+      setModalVisible(false);
+      setPartyData({
+        name: '',
+        phone: '',
+        address: '',
+        creditLimit: '',
+        type: activeTab,
+      });
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save party');
+    }
   };
 
   const handleOpenAddModal = () => {
@@ -545,6 +748,10 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const tabParties = parties.filter(p => (p.type || 'debtor') === activeTab);
+
+  if (loading) {
+    return <ActivityIndicator size="small" color="#1a237e" style={{ margin: 20 }} />;
+  }
 
   return (
     <View style={styles.tabContent}>

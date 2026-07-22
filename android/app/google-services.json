@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "85341658827",
+    "project_id": "petrolium-80680",
+    "storage_bucket": "petrolium-80680.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:85341658827:android:b7b4cf7a3acf06b06dc54e",
+        "android_client_info": {
+          "package_name": "com.demoproject"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCSzYiE0U-tEVc-RKRjpQon1lubna1rj0k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

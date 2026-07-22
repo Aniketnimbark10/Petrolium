@@ -13,6 +13,7 @@ import {
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Employee } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { firestore } from '../services/firebase';
 
 type AddEmployeeScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'AddEmployee'>;
@@ -22,6 +23,7 @@ type AddEmployeeScreenProps = {
 const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route }) => {
   const employeeId = route?.params?.employeeId;
   const isEditing = !!employeeId;
+  const [loading, setLoading] = useState(false);
 
   const [employee, setEmployee] = useState<Partial<Employee>>({
     name: '',
@@ -30,7 +32,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
     email: '',
     address: '',
     joiningDate: new Date().toISOString().split('T')[0],
-    salary: '',
+    salary: 0,
     status: 'active',
     shift: 'Morning',
   });
@@ -40,21 +42,32 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
 
   useEffect(() => {
     if (isEditing) {
-      // Load employee data from storage/navigation
-      // For demo, using mock data
-      const mockEmployee: Employee = {
-        id: employeeId,
-        name: 'Rahul Sharma',
-        role: 'Attendant',
-        phone: '9876543210',
-        email: 'rahul@example.com',
-        address: '123, Main Street, Mumbai',
-        joiningDate: '2025-01-15',
-        salary: 18000,
-        status: 'active',
-        shift: 'Morning',
-      };
-      setEmployee(mockEmployee);
+      setLoading(true);
+      firestore()
+        .collection('employees')
+        .doc(employeeId)
+        .get()
+        .then((doc) => {
+            const data = doc.data();
+            if (data) {
+              setEmployee({
+                name: data?.name || '',
+                role: data?.role || 'Attendant',
+                phone: data?.phone || '',
+                email: data?.email || '',
+                address: data?.address || '',
+                joiningDate: data?.joiningDate || '',
+                salary: Number(data?.salary || 0),
+                status: data?.status || 'active',
+                shift: data?.shift || 'Morning',
+              });
+            }
+          setLoading(false);
+        })
+        .catch((err) => {
+          console.error(err);
+          setLoading(false);
+        });
     }
   }, [employeeId]);
 
@@ -82,7 +95,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
     return true;
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!validateForm()) return;
 
     Alert.alert(
@@ -92,9 +105,34 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Confirm',
-          onPress: () => {
-            Alert.alert('Success', `Employee ${isEditing ? 'updated' : 'added'} successfully`);
-            navigation.goBack();
+          onPress: async () => {
+            setLoading(true);
+            try {
+              const data = {
+                name: employee.name,
+                role: employee.role,
+                phone: employee.phone,
+                email: employee.email,
+                address: employee.address,
+                joiningDate: employee.joiningDate,
+                salary: Number(employee.salary || 0),
+                status: employee.status,
+                shift: employee.shift,
+              };
+
+              if (isEditing) {
+                await firestore().collection('employees').doc(employeeId).update(data);
+              } else {
+                await firestore().collection('employees').add(data);
+              }
+
+              Alert.alert('Success', `Employee ${isEditing ? 'updated' : 'added'} successfully`);
+              navigation.goBack();
+            } catch (err) {
+              Alert.alert('Error', 'Failed to save employee data');
+            } finally {
+              setLoading(false);
+            }
           },
         },
       ]

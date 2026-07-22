@@ -1,5 +1,5 @@
 // src/screens/ExpensesScreen.tsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,110 +11,132 @@ import {
   Alert,
   Modal,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Expense } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { firestore } from '../services/firebase';
+import { useIsFocused } from '@react-navigation/native';
 
 type ExpensesScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Expenses'>;
 };
 
 const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [dateFilter, setDateFilter] = useState('This Month');
 
-  const [expenses, setExpenses] = useState<Expense[]>([
-    {
-      id: '1',
-      date: '2026-06-22',
-      category: 'Salary',
-      description: 'Monthly salary - Attendants',
-      amount: 45000,
-      paymentMode: 'Cash',
-      billNumber: 'SAL-001',
-      approvedBy: 'Manager',
-    },
-    {
-      id: '2',
-      date: '2026-06-21',
-      category: 'Electricity',
-      description: 'Monthly electricity bill',
-      amount: 8500,
-      paymentMode: 'UPI',
-      billNumber: 'ELE-001',
-      approvedBy: 'Manager',
-    },
-    {
-      id: '3',
-      date: '2026-06-20',
-      category: 'Maintenance',
-      description: 'Pump repair and maintenance',
-      amount: 3500,
-      paymentMode: 'Cash',
-      billNumber: 'MAIN-001',
-      approvedBy: 'Supervisor',
-    },
-    {
-      id: '4',
-      date: '2026-06-19',
-      category: 'Rent',
-      description: 'Monthly rent payment',
-      amount: 25000,
-      paymentMode: 'Card',
-      billNumber: 'RENT-001',
-      approvedBy: 'Manager',
-    },
-  ]);
-
   const [newExpense, setNewExpense] = useState({
-    category: '',
+    category: 'Electricity',
     description: '',
     amount: '',
     paymentMode: 'Cash',
     billNumber: '',
-    approvedBy: '',
+    approvedBy: 'Manager',
   });
 
   const categories = ['All', 'Salary', 'Electricity', 'Water', 'Maintenance', 'Rent', 'Supplies', 'Other'];
   const paymentModes = ['Cash', 'UPI', 'Card'];
   const dateFilters = ['Today', 'This Week', 'This Month', 'This Year'];
 
-  const onRefresh = () => {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) return;
+
+    const unsubscribe = firestore()
+      .collection('expenses')
+      .orderBy('date', 'desc')
+      .onSnapshot((snapshot) => {
+        if (!snapshot) {
+          setLoading(false);
+          return;
+        }
+        const list: Expense[] = [];
+        snapshot.forEach((doc: any) => {
+          const data = doc.data();
+          list.push({
+            id: doc.id,
+            date: data.date || '',
+            category: data.category || 'Other',
+            description: data.description || '',
+            amount: Number(data.amount || 0),
+            paymentMode: data.paymentMode || 'Cash',
+            billNumber: data.billNumber || '',
+            approvedBy: data.approvedBy || 'Manager',
+          });
+        });
+        setExpenses(list);
+        setLoading(false);
+      }, (err) => {
+        console.error(err);
+        setLoading(false);
+      });
+
+    return () => unsubscribe();
+  }, [isFocused]);
+
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 2000);
+    try {
+      const snap = await firestore().collection('expenses').orderBy('date', 'desc').get();
+      const list: Expense[] = [];
+      snap.forEach((doc: any) => {
+        const data = doc.data();
+        list.push({
+          id: doc.id,
+          date: data.date || '',
+          category: data.category || 'Other',
+          description: data.description || '',
+          amount: Number(data.amount || 0),
+          paymentMode: data.paymentMode || 'Cash',
+          billNumber: data.billNumber || '',
+          approvedBy: data.approvedBy || 'Manager',
+        });
+      });
+      setExpenses(list);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
-  const handleAddExpense = () => {
+  const handleAddExpense = async () => {
     if (!newExpense.category || !newExpense.description || !newExpense.amount || !newExpense.approvedBy) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
 
-    const expense: Expense = {
-      id: Date.now().toString(),
-      date: new Date().toISOString().split('T')[0],
-      category: newExpense.category,
-      description: newExpense.description,
-      amount: parseFloat(newExpense.amount),
-      paymentMode: newExpense.paymentMode as Expense['paymentMode'],
-      billNumber: newExpense.billNumber || `EXP-${Date.now()}`,
-      approvedBy: newExpense.approvedBy,
-    };
+    try {
+      await firestore().collection('expenses').add({
+        date: new Date().toISOString().split('T')[0],
+        category: newExpense.category,
+        description: newExpense.description,
+        amount: parseFloat(newExpense.amount) || 0,
+        paymentMode: newExpense.paymentMode,
+        billNumber: newExpense.billNumber || `EXP-${Date.now()}`,
+        approvedBy: newExpense.approvedBy,
+      });
 
-    setExpenses([expense, ...expenses]);
-    setModalVisible(false);
-    setNewExpense({
-      category: '',
-      description: '',
-      amount: '',
-      paymentMode: 'Cash',
-      billNumber: '',
-      approvedBy: '',
-    });
-    Alert.alert('Success', 'Expense added successfully');
+      setModalVisible(false);
+      setNewExpense({
+        category: 'Electricity',
+        description: '',
+        amount: '',
+        paymentMode: 'Cash',
+        billNumber: '',
+        approvedBy: 'Manager',
+      });
+      Alert.alert('Success', 'Expense added successfully');
+    } catch (err) {
+      Alert.alert('Error', 'Failed to add expense');
+    }
   };
 
   const handleDeleteExpense = (id: string) => {
@@ -126,9 +148,13 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            setExpenses(expenses.filter(e => e.id !== id));
-            Alert.alert('Success', 'Expense deleted successfully');
+          onPress: async () => {
+            try {
+              await firestore().collection('expenses').doc(id).delete();
+              Alert.alert('Success', 'Expense deleted successfully');
+            } catch (err) {
+              Alert.alert('Error', 'Failed to delete expense');
+            }
           },
         },
       ]
@@ -205,6 +231,15 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
       </View>
     </TouchableOpacity>
   );
+
+  if (loading) {
+    return (
+      <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#1a237e" />
+        <Text style={{ marginTop: 12, color: '#666' }}>Loading expenses...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
