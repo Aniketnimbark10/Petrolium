@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -16,8 +15,14 @@ import {
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, PaymentCollection } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
-import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
 import { useIsFocused } from '@react-navigation/native';
+import {
+  subscribeToUserCollection,
+  addDocument,
+  updateDocument,
+  deleteDocument,
+} from '../services/firestoreService';
 
 type PaymentCollectionScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'PaymentCollection'>;
@@ -51,47 +56,11 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
   useEffect(() => {
     if (!isFocused) return;
 
-    const unsubscribe = firestore()
-      .collection('paymentCollections')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: PaymentCollection[] = [];
-        snapshot.forEach((doc: any) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            date: data.date || '',
-            time: data.time || '',
-            amount: Number(data.amount || 0),
-            mode: data.mode || 'Cash',
-            reference: data.reference || '',
-            collectedBy: data.collectedBy || '',
-            status: data.status || 'pending',
-          });
-        });
-        setPayments(list);
-        setLoading(false);
-      }, (err) => {
-        console.error(err);
-        setLoading(false);
-      });
-
-    return () => unsubscribe();
-  }, [isFocused]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const snap = await firestore().collection('paymentCollections').orderBy('date', 'desc').get();
-      const list: PaymentCollection[] = [];
-      snap.forEach((doc: any) => {
-        const data = doc.data();
-        list.push({
-          id: doc.id,
+    const unsubscribe = subscribeToUserCollection(
+      'paymentCollections',
+      (docs) => {
+        const list: PaymentCollection[] = docs.map((data: any) => ({
+          id: data.id,
           date: data.date || '',
           time: data.time || '',
           amount: Number(data.amount || 0),
@@ -99,82 +68,71 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
           reference: data.reference || '',
           collectedBy: data.collectedBy || '',
           status: data.status || 'pending',
-        });
-      });
-      setPayments(list);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setRefreshing(false);
-    }
+        }));
+
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setPayments(list);
+        setLoading(false);
+      },
+      (err) => {
+        console.error(err);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isFocused]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    // Since we use a real-time listener, we just wait a bit or could trigger a re-fetch if needed.
+    // For now, simple timeout to simulate refresh
+    setTimeout(() => setRefreshing(false), 1000);
   };
 
   const handleAddPayment = async () => {
     if (!newPayment.amount || !newPayment.collectedBy) {
-      Alert.alert('Error', 'Please fill all required fields');
+      showToast.error('Error', 'Please fill all required fields');
       return;
     }
 
     try {
-      await firestore().collection('paymentCollections').add({
+      await addDocument('paymentCollections', {
         date: new Date().toISOString().split('T')[0],
         time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         amount: parseFloat(newPayment.amount) || 0,
         mode: newPayment.mode,
         reference: newPayment.reference || `PAY-${Date.now()}`,
         collectedBy: newPayment.collectedBy,
-        status: 'collected', // default status on manual add is collected
+        status: 'collected',
       });
 
       setModalVisible(false);
       setNewPayment({ amount: '', mode: 'Cash', reference: '', collectedBy: 'Rahul Sharma' });
-      Alert.alert('Success', 'Payment collected successfully');
+      showToast.success('Success', 'Payment collected successfully');
     } catch (err) {
-      Alert.alert('Error', 'Failed to add payment collection');
+      showToast.error('Error', 'Failed to add payment collection');
     }
   };
 
-  const handleVerifyPayment = (id: string) => {
-    Alert.alert(
-      'Verify Payment',
-      'Are you sure you want to verify this payment?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Verify',
-          onPress: async () => {
-            try {
-              await firestore().collection('paymentCollections').doc(id).update({ status: 'verified' });
-              Alert.alert('Success', 'Payment verified successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to verify payment');
-            }
-          },
-        },
-      ]
-    );
+  const handleVerifyPayment = async (id: string) => {
+    try {
+      await updateDocument('paymentCollections', id, { status: 'verified' });
+      showToast.success('Success', 'Payment verified successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to verify payment');
+    }
   };
 
-  const handleDeletePayment = (id: string) => {
-    Alert.alert(
-      'Delete Payment',
-      'Are you sure you want to delete this payment?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await firestore().collection('paymentCollections').doc(id).delete();
-              Alert.alert('Success', 'Payment deleted successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to delete payment');
-            }
-          },
-        },
-      ]
-    );
+  const handleDeletePayment = async (id: string) => {
+    try {
+      await deleteDocument('paymentCollections', id);
+      showToast.success('Success', 'Payment deleted successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to delete payment');
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -353,17 +311,16 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ padding: 32, alignItems: 'center' }}>
+              <Icon name="inbox" size={48} color="#ccc" />
+              <Text style={{ color: '#666', marginTop: 8 }}>No payment collections available</Text>
+            </View>
+          ) : null
+        }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Icon name="payment" size={64} color="#ddd" />
-            <Text style={styles.emptyStateTitle}>No Payments Found</Text>
-            <Text style={styles.emptyStateText}>
-              Start collecting payments by tapping the + button
-            </Text>
-          </View>
-        }
       />
 
       {/* Add Payment Modal */}
@@ -387,6 +344,7 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter amount"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={newPayment.amount}
                 onChangeText={(text) => setNewPayment({ ...newPayment, amount: text })}
@@ -424,6 +382,7 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter reference number"
+                placeholderTextColor="#888888"
                 value={newPayment.reference}
                 onChangeText={(text) => setNewPayment({ ...newPayment, reference: text })}
               />
@@ -432,6 +391,7 @@ const PaymentCollectionScreen: React.FC<PaymentCollectionScreenProps> = ({ navig
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter collector name"
+                placeholderTextColor="#888888"
                 value={newPayment.collectedBy}
                 onChangeText={(text) => setNewPayment({ ...newPayment, collectedBy: text })}
               />

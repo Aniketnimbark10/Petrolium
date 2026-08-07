@@ -9,6 +9,8 @@ import {
 } from 'react-native-safe-area-context';
 import { StatusBar } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import Toast from 'react-native-toast-message';
+import { toastConfig } from './src/utils/toast';
 
 // Auth Screens
 import SplashScreen from './src/screens/SplashScreen';
@@ -23,7 +25,7 @@ import MoreScreen from './src/screens/MoreScreen';
 
 // Sub Screens
 import CreateRegisterScreen from './src/screens/CreateRegisterScreen';
-import PumpReadingEntryScreen from './src/screens/PumpReadingsScreen';
+import AddPumpReadingScreen from './src/screens/AddPumpReadingScreen';
 import PaymentCollectionScreen from './src/screens/PaymentCollectionScreen';
 import ExpensesScreen from './src/screens/ExpensesScreen';
 import AdjustmentsScreen from './src/screens/AdjustmentsScreen';
@@ -178,7 +180,7 @@ const App: React.FC = () => {
           {/* Pump Readings */}
           <Stack.Screen
             name="PumpReadingEntry"
-            component={PumpReadingEntryScreen}
+            component={AddPumpReadingScreen}
           />
 
           {/* Payments */}
@@ -230,6 +232,7 @@ const App: React.FC = () => {
           />
         </Stack.Navigator>
       </NavigationContainer>
+      <Toast config={toastConfig} />
     </SafeAreaProvider>
   );
 };

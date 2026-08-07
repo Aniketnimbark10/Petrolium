@@ -7,15 +7,16 @@ import {
   ScrollView,
   TouchableOpacity,
   Dimensions,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { LineChart } from 'react-native-chart-kit';
 import { DailyStats, PaymentSummary } from '../types';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { firestore } from '../services/firebase';
+import { auth, firestore } from '../services/firebase';
 import { useIsFocused } from '@react-navigation/native';
+import { showToast } from '../utils/toast';
+import { subscribeToUserCollection } from '../services/firestoreService';
 
 type DashboardScreenProps = {
   navigation: any;
@@ -37,6 +38,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
     totalCollection: 0,
   });
 
+  const [userName, setUserName] = useState<string>('User');
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [chartData, setChartData] = useState<{
     labels: string[];
@@ -49,31 +51,73 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
   const isFocused = useIsFocused();
 
   useEffect(() => {
+    const fetchUserName = async () => {
+      try {
+        const user = auth().currentUser;
+        if (user) {
+          if (user.displayName) {
+            const firstName = user.displayName.trim().split(' ')[0];
+            if (firstName) {
+              setUserName(firstName);
+              return;
+            }
+          }
+          if (user.email) {
+            const empSnap = await firestore()
+              .collection('employees')
+              .where('email', '==', user.email)
+              .limit(1)
+              .get();
+            if (!empSnap.empty) {
+              const empData = empSnap.docs[0].data();
+              if (empData && empData.name) {
+                const firstName = empData.name.trim().split(' ')[0];
+                if (firstName) {
+                  setUserName(firstName);
+                  return;
+                }
+              }
+            }
+            const emailPrefix = user.email.split('@')[0];
+            if (emailPrefix) {
+              const namePart = emailPrefix.split('.')[0];
+              const capitalized = namePart.charAt(0).toUpperCase() + namePart.slice(1);
+              setUserName(capitalized);
+              return;
+            }
+          }
+        }
+        setUserName('User');
+      } catch (err) {
+        console.error('Error fetching user name:', err);
+        setUserName('User');
+      }
+    };
+
+    fetchUserName();
+  }, [isFocused]);
+
+  useEffect(() => {
     if (!isFocused) return;
 
-    // Listen to registers in real-time
-    const unsubscribe = firestore()
-      .collection('registers')
-      .orderBy('date', 'desc')
-      .limit(7)
-      .onSnapshot(async (snapshot) => {
-        if (!snapshot || snapshot.empty) {
+    const unsubscribe = subscribeToUserCollection(
+      'registers',
+      async (registersList) => {
+        if (!registersList || registersList.length === 0) {
           setLoading(false);
           return;
         }
 
-        const registersList: any[] = [];
-        snapshot.forEach((doc) => {
-          registersList.push({ id: doc.id, ...doc.data() });
-        });
+        // Sort by date desc
+        registersList.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
-        // 1. Process chart data (chronological order)
-        const weeklyRegs = [...registersList].reverse();
+        // 1. Process chart data (chronological order of last 7)
+        const weeklyRegs = registersList.slice(0, 7).reverse();
         const labels = weeklyRegs.map((r) => {
-          const dateParts = r.date.split('-');
-          return `${dateParts[1]}/${dateParts[2]}`; // MM/DD format
+          const dateParts = (r.date || '').split('-');
+          return dateParts.length >= 3 ? `${dateParts[1]}/${dateParts[2]}` : r.date || '';
         });
-        const salesData = weeklyRegs.map((r) => r.totalSales || 0);
+        const salesData = weeklyRegs.map((r) => Number(r.grandTotalSales || r.totalSales || 0));
 
         if (labels.length > 0) {
           setChartData({
@@ -86,13 +130,6 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
         const latestReg = registersList[0];
         if (latestReg) {
           try {
-            // Fetch entries to calculate actual breakdown
-            const entriesSnap = await firestore()
-               .collection('registers')
-               .doc(latestReg.id)
-               .collection('entries')
-               .get();
-
             let payments = {
               cash: 0,
               upi: 0,
@@ -102,78 +139,75 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
               dtPlus: 0,
             };
 
-            let calculatedSales = 0;
+            if (latestReg.paymentCollection) {
+              payments.cash = Number(latestReg.paymentCollection.cash || 0);
+              payments.upi = Number(latestReg.paymentCollection.upi || 0);
+              payments.credit = Number(latestReg.paymentCollection.credit || 0);
+              payments.atmCard = Number(latestReg.paymentCollection.atmCard || 0);
+              payments.hpPay = Number(latestReg.paymentCollection.hpPay || 0);
+              payments.dtPlus = Number(latestReg.paymentCollection.dtPlus || 0);
+            } else {
+              const entriesSnap = await firestore()
+                .collection('registers')
+                .doc(latestReg.id)
+                .collection('entries')
+                .get();
 
-            entriesSnap.forEach((doc: any) => {
-              const entry = doc.data();
-              const amount = Number(entry.amount || 0);
-              calculatedSales += amount;
+              entriesSnap.forEach((doc: any) => {
+                const entry = doc.data();
+                const amount = Number(entry.amount || 0);
+                switch (entry.paymentMode) {
+                  case 'Cash': payments.cash += amount; break;
+                  case 'UPI': payments.upi += amount; break;
+                  case 'Credit': payments.credit += amount; break;
+                  case 'Card':
+                  case 'ATM': payments.atmCard += amount; break;
+                  case 'HP Pay': payments.hpPay += amount; break;
+                  case 'DT Plus': payments.dtPlus += amount; break;
+                  default: payments.cash += amount;
+                }
+              });
+            }
 
-              switch (entry.paymentMode) {
-                case 'Cash':
-                  payments.cash += amount;
-                  break;
-                case 'UPI':
-                  payments.upi += amount;
-                  break;
-                case 'Credit':
-                  payments.credit += amount;
-                  break;
-                case 'Card':
-                case 'ATM':
-                  payments.atmCard += amount;
-                  break;
-                case 'HP Pay':
-                  payments.hpPay += amount;
-                  break;
-                case 'DT Plus':
-                  payments.dtPlus += amount;
-                  break;
-                default:
-                  payments.cash += amount;
-              }
-            });
-
+            const currentSales = Number(latestReg.grandTotalSales || latestReg.totalSales || 0);
             let vsYesterday = 0;
             const yesterdayReg = registersList[1];
-            if (yesterdayReg && yesterdayReg.totalSales > 0) {
+            const yesterdaySales = yesterdayReg ? Number(yesterdayReg.grandTotalSales || yesterdayReg.totalSales || 0) : 0;
+            if (yesterdaySales > 0) {
               vsYesterday = parseFloat(
-                (((latestReg.totalSales - yesterdayReg.totalSales) / yesterdayReg.totalSales) * 100).toFixed(1)
+                (((currentSales - yesterdaySales) / yesterdaySales) * 100).toFixed(1)
               );
             }
 
+            const netCollection = Number(
+              latestReg.cashCalculation?.netCashInHand || latestReg.netCollection || 0
+            );
+
             setStats({
-              totalSales: latestReg.totalSales || calculatedSales,
+              totalSales: currentSales,
               vsYesterday: vsYesterday,
               payments: payments,
-              totalCollection: latestReg.netCollection || calculatedSales - (latestReg.totalExpenses || 0),
+              totalCollection: netCollection,
             });
           } catch (err) {
             console.error('Error fetching latest register entries:', err);
           }
         }
         setLoading(false);
-      }, (error) => {
+      },
+      (error) => {
         console.error('Error listening to registers:', error);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, [isFocused]);
 
   const handleSaveCollection = () => {
-    Alert.alert(
-      'Save Collection',
-      `Total Collection: ₹${stats.totalCollection.toLocaleString()}\n\nCash: ₹${stats.payments.cash.toLocaleString()}\nUPI: ₹${stats.payments.upi.toLocaleString()}\nCredit: ₹${stats.payments.credit.toLocaleString()}\nATM/Card: ₹${stats.payments.atmCard.toLocaleString()}\nHP Pay: ₹${stats.payments.hpPay.toLocaleString()}\nDT Plus: ₹${stats.payments.dtPlus.toLocaleString()}`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Save',
-          onPress: () => Alert.alert('Success', 'Collection totals verified!'),
-          style: 'default'
-        },
-      ]
-    );
+    showToast.success('Collection Saved', 'Collection totals verified successfully!');
   };
 
   const PaymentCard: React.FC<{ icon: string; label: string; amount: number; color: string }> =
@@ -200,7 +234,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <View style={{ marginTop: 10 }}>
-          <Text style={styles.greeting}>Hello, Manager</Text>
+          <Text style={styles.greeting}>Hello, {userName}</Text>
           <Text style={styles.date}>
             {selectedDate.toLocaleDateString('en-US', {
               weekday: 'long',
@@ -210,10 +244,10 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
             })}
           </Text>
         </View>
-        <TouchableOpacity style={styles.notificationButton}>
+        {/* <TouchableOpacity style={styles.notificationButton}>
           <Icon name="notifications" size={24} color="#1a237e" />
           <View style={styles.notificationBadge} />
-        </TouchableOpacity>
+        </TouchableOpacity> */}
       </View>
       <ScrollView showsVerticalScrollIndicator={false}>
 
@@ -221,10 +255,10 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
           <Text style={styles.salesLabel}>Today's Total Sales</Text>
           <Text style={styles.salesAmount}>₹{stats.totalSales.toLocaleString()}</Text>
           <View style={styles.salesTrend}>
-            <Icon 
-              name={stats.vsYesterday >= 0 ? "trending-up" : "trending-down"} 
-              size={20} 
-              color={stats.vsYesterday >= 0 ? "#4caf50" : "#f44336"} 
+            <Icon
+              name={stats.vsYesterday >= 0 ? "trending-up" : "trending-down"}
+              size={20}
+              color={stats.vsYesterday >= 0 ? "#4caf50" : "#f44336"}
             />
             <Text style={[styles.salesTrendText, { color: stats.vsYesterday >= 0 ? "#81c784" : "#ff8a80" }]}>
               {stats.vsYesterday >= 0 ? `+${stats.vsYesterday}` : stats.vsYesterday}% vs Yesterday
@@ -232,7 +266,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
           </View>
         </View>
 
-        <View style={styles.chartContainer}>
+        {/* <View style={styles.chartContainer}>
           <Text style={styles.chartTitle}>Weekly Sales Trend</Text>
           <LineChart
             data={chartData}
@@ -257,7 +291,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
             bezier
             style={styles.chart}
           />
-        </View>
+        </View> */}
 
         <Text style={styles.paymentTitle}>Payment Breakdown</Text>
         <View style={styles.paymentGrid}>
@@ -274,7 +308,14 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ navigation }) => {
             <Text style={styles.totalLabel}>Total Collection</Text>
             <Text style={styles.totalAmount}>₹{stats.totalCollection.toLocaleString()}</Text>
           </View>
-          <TouchableOpacity style={styles.saveButton} onPress={handleSaveCollection}>
+          <TouchableOpacity
+            style={[
+              styles.saveButton,
+              stats.totalCollection <= 0 && styles.saveButtonDisabled,
+            ]}
+            onPress={handleSaveCollection}
+            disabled={stats.totalCollection <= 0}
+          >
             <Icon name="save" size={20} color="#ffffff" />
             <Text style={styles.saveButtonText}>Save Collection</Text>
           </TouchableOpacity>
@@ -449,6 +490,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 8,
+  },
+  saveButtonDisabled: {
+    backgroundColor: '#9e9e9e',
+    opacity: 0.6,
   },
   saveButtonText: {
     color: '#ffffff',

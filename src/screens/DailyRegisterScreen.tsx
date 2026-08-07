@@ -9,7 +9,6 @@ import {
   FlatList,
   Dimensions,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -19,7 +18,9 @@ import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
 import { useIsFocused } from '@react-navigation/native';
+import { subscribeToUserCollection, updateDocument } from '../services/firestoreService';
 
 type DailyRegisterScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -54,36 +55,33 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
   useEffect(() => {
     if (!isFocused) return;
 
-    const unsubscribe = firestore()
-      .collection('registers')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: RegisterSummary[] = [];
-        snapshot.forEach((doc: any) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            date: data.date || '',
-            shift: data.shift || '',
-            totalSales: Number(data.totalSales || 0),
-            totalExpenses: Number(data.totalExpenses || 0),
-            netCollection: Number(data.netCollection || 0),
-            status: data.status || 'open',
-            entries: Number(data.entries || 0),
-          });
-        });
+    const unsubscribe = subscribeToUserCollection(
+      'registers',
+      (docs) => {
+        const list: RegisterSummary[] = docs.map((data: any) => ({
+          id: data.id,
+          date: data.date || '',
+          shift: data.shift || '',
+          totalSales: Number(data.grandTotalSales || data.totalSales || 0),
+          totalExpenses: Number(data.expensesBreakdown?.totalExpense || data.totalExpenses || 0),
+          netCollection: Number(data.cashCalculation?.netCashInHand || data.netCollection || 0),
+          status: data.status || 'open',
+          entries: Number(data.creditEntries?.length || data.entries || 0),
+        }));
+
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         setRegisters(list);
         setLoading(false);
-      }, (error) => {
+      },
+      (error) => {
         console.error('Error fetching registers:', error);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, [isFocused]);
 
   const onRefresh = async () => {
@@ -120,26 +118,13 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
     navigation.navigate('RegisterDetail', { registerId });
   };
 
-  const handleCloseRegister = (registerId: string) => {
-    Alert.alert(
-      'Close Register',
-      'Are you sure you want to close this register?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Close',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await firestore().collection('registers').doc(registerId).update({ status: 'closed' });
-              Alert.alert('Success', 'Register closed successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to close register');
-            }
-          },
-        },
-      ]
-    );
+  const handleCloseRegister = async (registerId: string) => {
+    try {
+      await updateDocument('registers', registerId, { status: 'closed' });
+      showToast.success('Success', 'Register closed successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to close register');
+    }
   };
 
   const renderRegisterItem = ({ item }: { item: RegisterSummary }) => (
@@ -255,6 +240,14 @@ const DailyRegisterScreen: React.FC<DailyRegisterScreenProps> = ({ navigation })
         keyExtractor={(item) => item.id}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ padding: 32, alignItems: 'center' }}>
+              <Icon name="inbox" size={48} color="#ccc" />
+              <Text style={{ color: '#666', marginTop: 8 }}>No registers available</Text>
+            </View>
+          ) : null
         }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}

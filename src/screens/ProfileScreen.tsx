@@ -1,46 +1,85 @@
-// src/screens/ProfileScreen.tsx
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Image,
-  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth } from '../services/firebase';
+import { subscribeToUserCollection } from '../services/firestoreService';
+import { showToast } from '../utils/toast';
 
 type ProfileScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
 };
 
 const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
-  const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await auth().signOut();
-              await AsyncStorage.removeItem('userCredentials');
-              navigation.replace('Login');
-            } catch (error) {
-              Alert.alert('Error', 'Logout failed. Please try again.');
-            }
-          },
-        },
-      ]
+  const [userName, setUserName] = useState<string>('Manager');
+  const [stats, setStats] = useState({
+    totalOrders: 0,
+    totalSales: 0,
+    daysActive: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  const currentUser = auth().currentUser;
+
+  useEffect(() => {
+    if (currentUser?.displayName) {
+      setUserName(currentUser.displayName);
+    } else if (currentUser?.email) {
+      const emailPrefix = currentUser.email.split('@')[0];
+      setUserName(emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1));
+    }
+
+    const unsub = subscribeToUserCollection(
+      'registers',
+      (registers) => {
+        let sales = 0;
+        let orders = 0;
+        const uniqueDates = new Set<string>();
+
+        registers.forEach((reg) => {
+          sales += Number(reg.totalSales || 0);
+          orders += Number(reg.entries || 0);
+          if (reg.date) {
+            uniqueDates.add(reg.date);
+          }
+        });
+
+        setStats({
+          totalOrders: orders,
+          totalSales: sales,
+          daysActive: uniqueDates.size > 0 ? uniqueDates.size : registers.length,
+        });
+        setLoading(false);
+      },
+      (err) => {
+        console.error('Profile stats error:', err);
+        setLoading(false);
+      }
     );
+
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await auth().signOut();
+      await AsyncStorage.removeItem('userCredentials');
+      showToast.info('Logged Out', 'You have been logged out successfully.');
+      navigation.replace('Login');
+    } catch (error) {
+      showToast.error('Error', 'Logout failed. Please try again.');
+    }
   };
 
   const menuItems = [
@@ -60,33 +99,34 @@ const ProfileScreen: React.FC<ProfileScreenProps> = ({ navigation }) => {
 
       <View style={styles.profileCard}>
         <View style={styles.profileImageContainer}>
-          {/* <Image
-            source={require('../assets/avatar.png')}
-            style={styles.profileImage}
-            defaultSource={require('../assets/avatar.png')}
-          /> */}
+          <Icon name="account-circle" size={80} color="#1a237e" />
         </View>
-        <Text style={styles.profileName}>Manager</Text>
+        <Text style={styles.profileName}>{userName}</Text>
         <Text style={styles.profileRole}>Petrol Pump Manager</Text>
-        <Text style={styles.profileEmail}>{auth().currentUser?.email || 'manager@dwarkeshpetroleum.com'}</Text>
-        <Text style={styles.profilePhone}>+91 98765 43210</Text>
+        <Text style={styles.profileEmail}>{currentUser?.email || 'manager@dwarkeshpetroleum.com'}</Text>
       </View>
 
       <View style={styles.statsCard}>
-        <View style={styles.statItem}>
-          <Text style={styles.statNumber}>2,847</Text>
-          <Text style={styles.statLabel}>Total Orders</Text>
-        </View>
-        <View style={styles.statDivider} />
-        <View style={styles.statItem}>
-          <Text style={styles.statNumber}>₹12,45,890</Text>
-          <Text style={styles.statLabel}>Total Sales</Text>
-        </View>
-        <View style={styles.statDivider} />
-        <View style={styles.statItem}>
-          <Text style={styles.statNumber}>156</Text>
-          <Text style={styles.statLabel}>Days Active</Text>
-        </View>
+        {loading ? (
+          <ActivityIndicator size="small" color="#1a237e" style={{ flex: 1, paddingVertical: 12 }} />
+        ) : (
+          <>
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{stats.totalOrders.toLocaleString()}</Text>
+              <Text style={styles.statLabel}>Total Entries</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>₹{stats.totalSales.toLocaleString()}</Text>
+              <Text style={styles.statLabel}>Total Sales</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{stats.daysActive}</Text>
+              <Text style={styles.statLabel}>Days Active</Text>
+            </View>
+          </>
+        )}
       </View>
 
       <View style={styles.menuContainer}>

@@ -9,7 +9,6 @@ import {
   FlatList,
   Modal,
   TextInput,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -17,9 +16,16 @@ import { RootStackParamList, FuelTank } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
+import {
+  subscribeToUserCollection,
+  addDocument,
+  updateDocument,
+  deleteDocument,
+} from '../services/firestoreService';
 
 type TankManagementScreenProps = {
-  navigation: NativeStackNavigationProp<RootStackParamList, 'TankManagement'>;
+  navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
 };
 
 const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation }) => {
@@ -44,32 +50,30 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
   const fuelTypes = ['Petrol', 'Diesel', 'Power', 'Turbo', 'CNG'];
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('tanks')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: FuelTank[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            name: data.name || '',
-            fuelType: data.fuelType || 'Petrol',
-            capacity: Number(data.capacity || 0),
-            currentStock: Number(data.currentStock || 0),
-          });
-        });
+    const unsubscribe = subscribeToUserCollection(
+      'tanks',
+      (docs) => {
+        const list: FuelTank[] = docs.map((data: any) => ({
+          id: data.id,
+          name: data.name || '',
+          fuelType: data.fuelType || 'Petrol',
+          capacity: Number(data.capacity || 0),
+          currentStock: Number(data.currentStock || 0),
+        }));
+
+        list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         setTanks(list);
         setLoading(false);
-      }, (err) => {
+      },
+      (err) => {
         console.error(err);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const getFuelColor = (type: string) => {
@@ -85,7 +89,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
 
   const handleAddTank = async () => {
     if (!newTank.name || !newTank.capacity || !newTank.currentStock) {
-      Alert.alert('Error', 'Please fill all fields');
+      showToast.error('Error', 'Please fill all fields');
       return;
     }
 
@@ -93,17 +97,17 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
     const stock = parseFloat(newTank.currentStock);
 
     if (isNaN(cap) || cap <= 0) {
-      Alert.alert('Error', 'Capacity must be a positive number');
+      showToast.error('Error', 'Capacity must be a positive number');
       return;
     }
 
     if (isNaN(stock) || stock < 0 || stock > cap) {
-      Alert.alert('Error', 'Current stock must be between 0 and capacity');
+      showToast.error('Error', 'Current stock must be between 0 and capacity');
       return;
     }
 
     try {
-      await firestore().collection('tanks').add({
+      await addDocument('tanks', {
         name: newTank.name,
         fuelType: newTank.fuelType,
         capacity: cap,
@@ -112,9 +116,9 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
 
       setAddModalVisible(false);
       setNewTank({ name: '', fuelType: 'Petrol', capacity: '', currentStock: '' });
-      Alert.alert('Success', 'Fuel tank added successfully');
+      showToast.success('Success', 'Fuel tank added successfully');
     } catch (err) {
-      Alert.alert('Error', 'Failed to create tank');
+      showToast.error('Error', 'Failed to create tank');
     }
   };
 
@@ -134,48 +138,35 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
     const stock = parseFloat(editData.currentStock);
 
     if (isNaN(cap) || cap <= 0) {
-      Alert.alert('Error', 'Capacity must be a positive number');
+      showToast.error('Error', 'Capacity must be a positive number');
       return;
     }
 
     if (isNaN(stock) || stock < 0 || stock > cap) {
-      Alert.alert('Error', 'Current stock must be between 0 and capacity');
+      showToast.error('Error', 'Current stock must be between 0 and capacity');
       return;
     }
 
     try {
-      await firestore().collection('tanks').doc(selectedTank.id).update({
+      await updateDocument('tanks', selectedTank.id, {
         capacity: cap,
         currentStock: stock,
       });
       setEditModalVisible(false);
       setSelectedTank(null);
-      Alert.alert('Success', 'Tank details updated successfully');
+      showToast.success('Success', 'Tank details updated successfully');
     } catch (err) {
-      Alert.alert('Error', 'Failed to update tank details');
+      showToast.error('Error', 'Failed to update tank details');
     }
   };
 
-  const handleDeleteTank = (id: string) => {
-    Alert.alert(
-      'Delete Tank',
-      'Are you sure you want to delete this tank?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await firestore().collection('tanks').doc(id).delete();
-              Alert.alert('Success', 'Tank deleted successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to delete tank');
-            }
-          },
-        },
-      ]
-    );
+  const handleDeleteTank = async (id: string) => {
+    try {
+      await deleteDocument('tanks', id);
+      showToast.success('Success', 'Tank deleted successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to delete tank');
+    }
   };
 
   const totalCapacity = tanks.reduce((sum, t) => sum + t.capacity, 0);
@@ -272,6 +263,14 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
         data={tanks}
         renderItem={renderTankItem}
         keyExtractor={(item) => item.id}
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ padding: 32, alignItems: 'center' }}>
+              <Icon name="inbox" size={48} color="#ccc" />
+              <Text style={{ color: '#666', marginTop: 8 }}>No fuel tanks available</Text>
+            </View>
+          ) : null
+        }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
       />
@@ -297,6 +296,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
               <TextInput
                 style={styles.modalInput}
                 placeholder="e.g. Tank 3 - Premium Diesel"
+                placeholderTextColor="#888888"
                 value={newTank.name}
                 onChangeText={(text) => setNewTank({ ...newTank, name: text })}
               />
@@ -328,6 +328,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
               <TextInput
                 style={styles.modalInput}
                 placeholder="e.g. 20000"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={newTank.capacity}
                 onChangeText={(text) => setNewTank({ ...newTank, capacity: text })}
@@ -337,6 +338,7 @@ const TankManagementScreen: React.FC<TankManagementScreenProps> = ({ navigation 
               <TextInput
                 style={styles.modalInput}
                 placeholder="e.g. 15000"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={newTank.currentStock}
                 onChangeText={(text) => setNewTank({ ...newTank, currentStock: text })}

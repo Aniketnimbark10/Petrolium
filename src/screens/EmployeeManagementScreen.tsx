@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   Switch,
@@ -18,16 +17,19 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Employee } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
 import { useIsFocused } from '@react-navigation/native';
+import { subscribeToUserCollection, updateDocument } from '../services/firestoreService';
 
 type EmployeeManagementScreenProps = {
-  navigation: NativeStackNavigationProp<RootStackParamList, 'EmployeeManagement'>;
+  navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
 };
 
 const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ navigation }) => {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedRole, setSelectedRole] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   const isFocused = useIsFocused();
@@ -35,48 +37,11 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
   useEffect(() => {
     if (!isFocused) return;
 
-    const unsubscribe = firestore()
-      .collection('employees')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: Employee[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            name: data.name || '',
-            role: data.role || 'Attendant',
-            phone: data.phone || '',
-            email: data.email || '',
-            address: data.address || '',
-            joiningDate: data.joiningDate || '',
-            salary: Number(data.salary || 0),
-            status: data.status || 'active',
-            shift: data.shift || 'Morning',
-          });
-        });
-        setEmployees(list);
-        setLoading(false);
-      }, (error) => {
-        console.error('Error fetching employees:', error);
-        setLoading(false);
-      });
-
-    return () => unsubscribe();
-  }, [isFocused]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const snap = await firestore().collection('employees').get();
-      const list: Employee[] = [];
-      snap.forEach((doc) => {
-        const data = doc.data();
-        list.push({
-          id: doc.id,
+    const unsubscribe = subscribeToUserCollection(
+      'employees',
+      (docs) => {
+        const list: Employee[] = docs.map((data: any) => ({
+          id: data.id,
           name: data.name || '',
           role: data.role || 'Attendant',
           phone: data.phone || '',
@@ -86,14 +51,26 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
           salary: Number(data.salary || 0),
           status: data.status || 'active',
           shift: data.shift || 'Morning',
-        });
-      });
-      setEmployees(list);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setRefreshing(false);
-    }
+        }));
+
+        list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        setEmployees(list);
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Error fetching employees:', error);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isFocused]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 1000);
   };
 
   const handleAddEmployee = () => {
@@ -104,26 +81,14 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
     navigation.navigate('AddEmployee', { employeeId: employee.id });
   };
 
-  const handleToggleStatus = (employee: Employee) => {
+  const handleToggleStatus = async (employee: Employee) => {
     const nextStatus = employee.status === 'active' ? 'inactive' : 'active';
-    Alert.alert(
-      `${employee.status === 'active' ? 'Deactivate' : 'Activate'} Employee`,
-      `Are you sure you want to ${employee.status === 'active' ? 'deactivate' : 'activate'} ${employee.name}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm',
-          onPress: async () => {
-            try {
-              await firestore().collection('employees').doc(employee.id).update({ status: nextStatus });
-              Alert.alert('Success', `Employee status updated to ${nextStatus} successfully`);
-            } catch (err) {
-              Alert.alert('Error', 'Failed to update employee status');
-            }
-          },
-        },
-      ]
-    );
+    try {
+      await updateDocument('employees', employee.id, { status: nextStatus });
+      showToast.success('Success', `Employee status updated to ${nextStatus} successfully`);
+    } catch (err) {
+      showToast.error('Error', 'Failed to update employee status');
+    }
   };
 
   const getRoleIcon = (role: string) => {
@@ -256,6 +221,7 @@ const EmployeeManagementScreen: React.FC<EmployeeManagementScreenProps> = ({ nav
         <TextInput
           style={styles.searchInput}
           placeholder="Search employees..."
+          placeholderTextColor="#888888"
           value={searchQuery}
           onChangeText={setSearchQuery}
         />

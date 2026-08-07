@@ -15,6 +15,8 @@ import { firestore } from '../services/firebase';
 import { useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { subscribeToUserCollection } from '../services/firestoreService';
+
 const ReportsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [selectedPeriod, setSelectedPeriod] = useState('weekly');
   const [loading, setLoading] = useState(true);
@@ -38,22 +40,15 @@ const ReportsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   useEffect(() => {
     if (!isFocused) return;
 
-    // Fetch registers for sales trends & metrics
-    const unsubRegisters = firestore()
-      .collection('registers')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) return;
-
+    const unsubRegisters = subscribeToUserCollection(
+      'registers',
+      (registersList) => {
         let totalSales = 0;
         let totalOrders = 0;
-        const list: any[] = [];
 
-        snapshot.forEach((doc) => {
-          const data = doc.data();
+        registersList.forEach((data) => {
           totalSales += Number(data.totalSales || 0);
           totalOrders += Number(data.entries || 0);
-          list.push({ id: doc.id, ...data });
         });
 
         setTotals({
@@ -62,38 +57,36 @@ const ReportsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         });
 
         // Generate sales chart data from last 7 registers in chronological order
-        const recentRegs = list.slice(0, 7).reverse();
+        const recentRegs = [...registersList].slice(0, 7).reverse();
         if (recentRegs.length > 0) {
           const labels = recentRegs.map((r) => {
-            const parts = r.date.split('-');
-            return `${parts[1]}/${parts[2]}`; // MM/DD
+            const parts = (r.date || '').split('-');
+            return parts.length >= 3 ? `${parts[1]}/${parts[2]}` : r.date || '';
           });
-          const data = recentRegs.map((r) => r.totalSales || 0);
+          const data = recentRegs.map((r) => Number(r.totalSales || 0));
           setSalesData({
             labels,
-            datasets: [{ data }],
+            datasets: [{ data: data.length > 0 ? data : [0] }],
           });
         }
         setLoading(false);
-      }, (err) => {
-        console.error(err);
+      },
+      (err) => {
+        console.error('Reports registers error:', err);
         setLoading(false);
-      });
+      }
+    );
 
-    // Fetch payments for payment method distribution
-    const unsubPayments = firestore()
-      .collection('paymentCollections')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) return;
-
+    const unsubPayments = subscribeToUserCollection(
+      'paymentCollections',
+      (paymentsList) => {
         let cash = 0;
         let upi = 0;
         let card = 0;
         let hpPay = 0;
         let dtPlus = 0;
 
-        snapshot.forEach((doc) => {
-          const data = doc.data();
+        paymentsList.forEach((data) => {
           const amount = Number(data.amount || 0);
           switch (data.mode) {
             case 'Cash':
@@ -116,18 +109,21 @@ const ReportsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           }
         });
 
-        setPaymentDistribution([
-          { name: 'Cash', amount: cash, color: '#4caf50', legendFontColor: '#333' },
-          { name: 'UPI', amount: upi, color: '#2196f3', legendFontColor: '#333' },
-          { name: 'ATM/Card', amount: card, color: '#9c27b0', legendFontColor: '#333' },
-          { name: 'HP Pay', amount: hpPay, color: '#ff9800', legendFontColor: '#333' },
-          { name: 'DT Plus', amount: dtPlus, color: '#e91e63', legendFontColor: '#333' },
-        ].filter(item => item.amount > 0)); // Only show modes with actual transactions
-      });
+        setPaymentDistribution(
+          [
+            { name: 'Cash', amount: cash, color: '#4caf50', legendFontColor: '#333' },
+            { name: 'UPI', amount: upi, color: '#2196f3', legendFontColor: '#333' },
+            { name: 'ATM/Card', amount: card, color: '#9c27b0', legendFontColor: '#333' },
+            { name: 'HP Pay', amount: hpPay, color: '#ff9800', legendFontColor: '#333' },
+            { name: 'DT Plus', amount: dtPlus, color: '#e91e63', legendFontColor: '#333' },
+          ].filter((item) => item.amount > 0)
+        );
+      }
+    );
 
     return () => {
-      unsubRegisters();
-      unsubPayments();
+      if (unsubRegisters) unsubRegisters();
+      if (unsubPayments) unsubPayments();
     };
   }, [isFocused]);
 

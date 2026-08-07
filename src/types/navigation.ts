@@ -50,17 +50,84 @@ export interface PumpReading {
   status: 'pending' | 'verified' | 'discrepancy';
 }
 
+export interface PumpSalesItem {
+  pumpNumber: string;
+  openingReading: number;
+  closingReading: number;
+  meterSales: number;
+  testing: number;
+  netSales: number;
+  rate: number;
+  amount: number;
+}
+
+export interface PaymentCollectionBreakdown {
+  cash: number;
+  upi: number;
+  atmCard: number;
+  hpPay: number;
+  dtPlus: number;
+  credit: number;
+  totalCollection: number;
+}
+
+export interface ExpensesBreakdown {
+  returnAmt: number;
+  staffExpense: number;
+  officeExpense: number;
+  miscExpense: number;
+  totalExpense: number;
+}
+
+export interface CashCalculation {
+  totalSales: number;
+  lessUpi: number;
+  lessAtmCard: number;
+  lessCredit: number;
+  lessExpenses: number;
+  addOilSales: number;
+  netCashInHand: number;
+}
+
+export interface CreditDetailEntry {
+  id: string;
+  partyName: string;
+  amount: number;
+}
+
+export interface ClosingInfo {
+  cashier: string;
+  manager: string;
+  owner: string;
+  closingTime: string;
+}
+
 export interface DailyRegister {
   id: string;
+  pageNo?: string;
+  registerNo?: string;
   date: string;
+  day?: string;
   shift: 'Morning' | 'Evening' | 'Night' | 'Full Day';
+  preparedBy?: string;
+  
+  pumps?: PumpSalesItem[];
+  grandTotalSales?: number;
+  
+  paymentCollection?: PaymentCollectionBreakdown;
+  expensesBreakdown?: ExpensesBreakdown;
+  cashCalculation?: CashCalculation;
+  creditEntries?: CreditDetailEntry[];
+  remarks?: string;
+  closingInfo?: ClosingInfo;
+
   openingCash: number;
   closingCash: number;
   totalSales: number;
   totalExpenses: number;
   netCollection: number;
   status: 'open' | 'closed';
-  entries: RegisterEntry[];
+  entries?: RegisterEntry[];
 }
 
 export interface RegisterEntry {

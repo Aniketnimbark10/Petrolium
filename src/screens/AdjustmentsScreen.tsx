@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -17,7 +16,14 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Adjustment } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
 import { useIsFocused } from '@react-navigation/native';
+import {
+  subscribeToUserCollection,
+  addDocument,
+  updateDocument,
+  deleteDocument,
+} from '../services/firestoreService';
 
 type AdjustmentsScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Adjustments'>;
@@ -31,7 +37,7 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
   const [activeFilter, setActiveFilter] = useState('all');
 
   const [newAdjustment, setNewAdjustment] = useState({
-    type: 'addition',
+    type: 'addition' as 'addition' | 'deduction',
     reason: '',
     amount: '',
     approvedBy: 'Manager',
@@ -49,70 +55,47 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
   useEffect(() => {
     if (!isFocused) return;
 
-    const unsubscribe = firestore()
-      .collection('adjustments')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: Adjustment[] = [];
-        snapshot.forEach((doc: any) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            date: data.date || '',
-            type: data.type || 'addition',
-            reason: data.reason || '',
-            amount: Number(data.amount || 0),
-            approvedBy: data.approvedBy || 'Manager',
-            status: data.status || 'pending',
-          });
-        });
-        setAdjustments(list);
-        setLoading(false);
-      }, (err) => {
-        console.error(err);
-        setLoading(false);
-      });
-
-    return () => unsubscribe();
-  }, [isFocused]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const snap = await firestore().collection('adjustments').orderBy('date', 'desc').get();
-      const list: Adjustment[] = [];
-      snap.forEach((doc: any) => {
-        const data = doc.data();
-        list.push({
-          id: doc.id,
+    const unsubscribe = subscribeToUserCollection(
+      'adjustments',
+      (docs) => {
+        const list: Adjustment[] = docs.map((data: any) => ({
+          id: data.id,
           date: data.date || '',
           type: data.type || 'addition',
           reason: data.reason || '',
           amount: Number(data.amount || 0),
           approvedBy: data.approvedBy || 'Manager',
           status: data.status || 'pending',
-        });
-      });
-      setAdjustments(list);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setRefreshing(false);
-    }
+        }));
+
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setAdjustments(list);
+        setLoading(false);
+      },
+      (err) => {
+        console.error(err);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isFocused]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 1000);
   };
 
   const handleAddAdjustment = async () => {
     if (!newAdjustment.reason || !newAdjustment.amount || !newAdjustment.approvedBy) {
-      Alert.alert('Error', 'Please fill all required fields');
+      showToast.error('Error', 'Please fill all required fields');
       return;
     }
 
     try {
-      await firestore().collection('adjustments').add({
+      await addDocument('adjustments', {
         date: new Date().toISOString().split('T')[0],
         type: newAdjustment.type,
         reason: newAdjustment.reason,
@@ -128,53 +111,28 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
         amount: '',
         approvedBy: 'Manager',
       });
-      Alert.alert('Success', 'Adjustment added successfully');
+      showToast.success('Success', 'Adjustment added successfully');
     } catch (err) {
-      Alert.alert('Error', 'Failed to add adjustment');
+      showToast.error('Error', 'Failed to add adjustment');
     }
   };
 
-  const handleUpdateStatus = (id: string, status: Adjustment['status']) => {
-    Alert.alert(
-      'Update Status',
-      `Are you sure you want to ${status} this adjustment?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm',
-          onPress: async () => {
-            try {
-              await firestore().collection('adjustments').doc(id).update({ status });
-              Alert.alert('Success', `Adjustment ${status} successfully`);
-            } catch (err) {
-              Alert.alert('Error', 'Failed to update adjustment status');
-            }
-          },
-        },
-      ]
-    );
+  const handleUpdateStatus = async (id: string, status: Adjustment['status']) => {
+    try {
+      await updateDocument('adjustments', id, { status });
+      showToast.success('Success', `Adjustment ${status} successfully`);
+    } catch (err) {
+      showToast.error('Error', 'Failed to update adjustment status');
+    }
   };
 
-  const handleDeleteAdjustment = (id: string) => {
-    Alert.alert(
-      'Delete Adjustment',
-      'Are you sure you want to delete this adjustment?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await firestore().collection('adjustments').doc(id).delete();
-              Alert.alert('Success', 'Adjustment deleted successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to delete adjustment');
-            }
-          },
-        },
-      ]
-    );
+  const handleDeleteAdjustment = async (id: string) => {
+    try {
+      await deleteDocument('adjustments', id);
+      showToast.success('Success', 'Adjustment deleted successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to delete adjustment');
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -444,6 +402,7 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter reason for adjustment"
+                placeholderTextColor="#888888"
                 value={newAdjustment.reason}
                 onChangeText={(text) => setNewAdjustment({ ...newAdjustment, reason: text })}
               />
@@ -452,6 +411,7 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter amount"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={newAdjustment.amount}
                 onChangeText={(text) => setNewAdjustment({ ...newAdjustment, amount: text })}
@@ -461,6 +421,7 @@ const AdjustmentsScreen: React.FC<AdjustmentsScreenProps> = ({ navigation }) => 
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter approver name"
+                placeholderTextColor="#888888"
                 value={newAdjustment.approvedBy}
                 onChangeText={(text) => setNewAdjustment({ ...newAdjustment, approvedBy: text })}
               />

@@ -1,4 +1,3 @@
-// src/screens/MoreScreen.tsx
 import React from 'react';
 import {
   View,
@@ -6,13 +5,13 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import auth from '@react-native-firebase/auth';
+import { showToast } from '../utils/toast';
 
 type MoreScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -77,16 +76,26 @@ const MoreScreen: React.FC<MoreScreenProps> = ({ navigation }) => {
       title: 'Settings',
       icon: 'settings',
       color: '#607d8b',
-      onPress: () => Alert.alert('Coming Soon', 'Settings page will be available soon'),
+      onPress: () => showToast.info('Coming Soon', 'Settings page will be available soon'),
     },
     {
       id: 'help',
       title: 'Help & Support',
       icon: 'help',
       color: '#795548',
-      onPress: () => Alert.alert('Help & Support', 'Contact support at support@dwarkeshpetroleum.com'),
+      onPress: () => showToast.info('Help & Support', 'Contact support at support@dwarkeshpetroleum.com'),
     },
   ];
+
+  const handleLogout = async () => {
+    try {
+      await auth().signOut();
+      showToast.info('Logged Out', 'You have been logged out successfully.');
+      navigation.replace('Login');
+    } catch (err) {
+      showToast.error('Error', 'Failed to sign out');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -122,27 +131,7 @@ const MoreScreen: React.FC<MoreScreenProps> = ({ navigation }) => {
           <Text style={styles.versionText}>Version 1.0.0</Text>
           <TouchableOpacity
             style={styles.logoutButton}
-            onPress={() => {
-              Alert.alert(
-                'Logout',
-                'Are you sure you want to logout?',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Logout',
-                    style: 'destructive',
-                    onPress: async () => {
-                      try {
-                        await auth().signOut();
-                        navigation.replace('Login');
-                      } catch (err) {
-                        Alert.alert('Error', 'Failed to sign out');
-                      }
-                    },
-                  },
-                ]
-              );
-            }}
+            onPress={handleLogout}
           >
             <Icon name="logout" size={24} color="#f44336" />
             <Text style={styles.logoutText}>Logout</Text>

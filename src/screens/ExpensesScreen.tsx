@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -17,7 +16,9 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Expense } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
 import { useIsFocused } from '@react-navigation/native';
+import { subscribeToUserCollection, addDocument, deleteDocument } from '../services/firestoreService';
 
 type ExpensesScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Expenses'>;
@@ -27,9 +28,9 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [dateFilter, setDateFilter] = useState('This Month');
+  const [selectedDateFilter, setSelectedDateFilter] = useState('This Month');
+  const [modalVisible, setModalVisible] = useState(false);
 
   const [newExpense, setNewExpense] = useState({
     category: 'Electricity',
@@ -49,47 +50,11 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
   useEffect(() => {
     if (!isFocused) return;
 
-    const unsubscribe = firestore()
-      .collection('expenses')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: Expense[] = [];
-        snapshot.forEach((doc: any) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            date: data.date || '',
-            category: data.category || 'Other',
-            description: data.description || '',
-            amount: Number(data.amount || 0),
-            paymentMode: data.paymentMode || 'Cash',
-            billNumber: data.billNumber || '',
-            approvedBy: data.approvedBy || 'Manager',
-          });
-        });
-        setExpenses(list);
-        setLoading(false);
-      }, (err) => {
-        console.error(err);
-        setLoading(false);
-      });
-
-    return () => unsubscribe();
-  }, [isFocused]);
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const snap = await firestore().collection('expenses').orderBy('date', 'desc').get();
-      const list: Expense[] = [];
-      snap.forEach((doc: any) => {
-        const data = doc.data();
-        list.push({
-          id: doc.id,
+    const unsubscribe = subscribeToUserCollection(
+      'expenses',
+      (docs) => {
+        const list: Expense[] = docs.map((data: any) => ({
+          id: data.id,
           date: data.date || '',
           category: data.category || 'Other',
           description: data.description || '',
@@ -97,24 +62,36 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
           paymentMode: data.paymentMode || 'Cash',
           billNumber: data.billNumber || '',
           approvedBy: data.approvedBy || 'Manager',
-        });
-      });
-      setExpenses(list);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setRefreshing(false);
-    }
+        }));
+
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setExpenses(list);
+        setLoading(false);
+      },
+      (err) => {
+        console.error(err);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isFocused]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 1000);
   };
 
   const handleAddExpense = async () => {
     if (!newExpense.category || !newExpense.description || !newExpense.amount || !newExpense.approvedBy) {
-      Alert.alert('Error', 'Please fill all required fields');
+      showToast.error('Error', 'Please fill all required fields');
       return;
     }
 
     try {
-      await firestore().collection('expenses').add({
+      await addDocument('expenses', {
         date: new Date().toISOString().split('T')[0],
         category: newExpense.category,
         description: newExpense.description,
@@ -133,32 +110,19 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
         billNumber: '',
         approvedBy: 'Manager',
       });
-      Alert.alert('Success', 'Expense added successfully');
+      showToast.success('Success', 'Expense added successfully');
     } catch (err) {
-      Alert.alert('Error', 'Failed to add expense');
+      showToast.error('Error', 'Failed to add expense');
     }
   };
 
-  const handleDeleteExpense = (id: string) => {
-    Alert.alert(
-      'Delete Expense',
-      'Are you sure you want to delete this expense?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await firestore().collection('expenses').doc(id).delete();
-              Alert.alert('Success', 'Expense deleted successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to delete expense');
-            }
-          },
-        },
-      ]
-    );
+  const handleDeleteExpense = async (id: string) => {
+    try {
+      await deleteDocument('expenses', id);
+      showToast.success('Success', 'Expense deleted successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to delete expense');
+    }
   };
 
   const getCategoryIcon = (category: string) => {
@@ -410,6 +374,7 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter description"
+                placeholderTextColor="#888888"
                 value={newExpense.description}
                 onChangeText={(text) => setNewExpense({ ...newExpense, description: text })}
               />
@@ -418,6 +383,7 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter amount"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={newExpense.amount}
                 onChangeText={(text) => setNewExpense({ ...newExpense, amount: text })}
@@ -455,6 +421,7 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter bill number"
+                placeholderTextColor="#888888"
                 value={newExpense.billNumber}
                 onChangeText={(text) => setNewExpense({ ...newExpense, billNumber: text })}
               />
@@ -463,6 +430,7 @@ const ExpensesScreen: React.FC<ExpensesScreenProps> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter approver name"
+                placeholderTextColor="#888888"
                 value={newExpense.approvedBy}
                 onChangeText={(text) => setNewExpense({ ...newExpense, approvedBy: text })}
               />

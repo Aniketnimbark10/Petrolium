@@ -7,13 +7,14 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
   Switch,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList, Employee } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
+import { addDocument, updateDocument } from '../services/firestoreService';
 
 type AddEmployeeScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'AddEmployee'>;
@@ -73,23 +74,23 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
 
   const validateForm = () => {
     if (!employee.name?.trim()) {
-      Alert.alert('Error', 'Please enter employee name');
+      showToast.error('Error', 'Please enter employee name');
       return false;
     }
     if (!employee.phone?.trim()) {
-      Alert.alert('Error', 'Please enter phone number');
+      showToast.error('Error', 'Please enter phone number');
       return false;
     }
     if (employee.phone?.length !== 10) {
-      Alert.alert('Error', 'Please enter a valid 10-digit phone number');
+      showToast.error('Error', 'Please enter a valid 10-digit phone number');
       return false;
     }
     if (!employee.email?.trim()) {
-      Alert.alert('Error', 'Please enter email address');
+      showToast.error('Error', 'Please enter email address');
       return false;
     }
     if (!employee.salary) {
-      Alert.alert('Error', 'Please enter salary amount');
+      showToast.error('Error', 'Please enter salary amount');
       return false;
     }
     return true;
@@ -98,45 +99,33 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
   const handleSubmit = async () => {
     if (!validateForm()) return;
 
-    Alert.alert(
-      isEditing ? 'Update Employee' : 'Add Employee',
-      `Are you sure you want to ${isEditing ? 'update' : 'add'} this employee?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm',
-          onPress: async () => {
-            setLoading(true);
-            try {
-              const data = {
-                name: employee.name,
-                role: employee.role,
-                phone: employee.phone,
-                email: employee.email,
-                address: employee.address,
-                joiningDate: employee.joiningDate,
-                salary: Number(employee.salary || 0),
-                status: employee.status,
-                shift: employee.shift,
-              };
+    setLoading(true);
+    try {
+      const data = {
+        name: employee.name,
+        role: employee.role,
+        phone: employee.phone,
+        email: employee.email,
+        address: employee.address,
+        joiningDate: employee.joiningDate,
+        salary: Number(employee.salary || 0),
+        status: employee.status,
+        shift: employee.shift,
+      };
 
-              if (isEditing) {
-                await firestore().collection('employees').doc(employeeId).update(data);
-              } else {
-                await firestore().collection('employees').add(data);
-              }
+      if (isEditing) {
+        await updateDocument('employees', employeeId, data);
+      } else {
+        await addDocument('employees', data);
+      }
 
-              Alert.alert('Success', `Employee ${isEditing ? 'updated' : 'added'} successfully`);
-              navigation.goBack();
-            } catch (err) {
-              Alert.alert('Error', 'Failed to save employee data');
-            } finally {
-              setLoading(false);
-            }
-          },
-        },
-      ]
-    );
+      showToast.success('Success', `Employee ${isEditing ? 'updated' : 'added'} successfully`);
+      navigation.goBack();
+    } catch (err) {
+      showToast.error('Error', 'Failed to save employee data');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -157,6 +146,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
           <TextInput
             style={styles.input}
             placeholder="Enter full name"
+            placeholderTextColor="#888888"
             value={employee.name}
             onChangeText={(text) => setEmployee({ ...employee, name: text })}
           />
@@ -192,6 +182,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
           <TextInput
             style={styles.input}
             placeholder="Enter phone number"
+            placeholderTextColor="#888888"
             keyboardType="phone-pad"
             maxLength={10}
             value={employee.phone}
@@ -204,6 +195,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
           <TextInput
             style={styles.input}
             placeholder="Enter email address"
+            placeholderTextColor="#888888"
             keyboardType="email-address"
             value={employee.email}
             onChangeText={(text) => setEmployee({ ...employee, email: text })}
@@ -215,6 +207,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
           <TextInput
             style={[styles.input, styles.textArea]}
             placeholder="Enter address"
+            placeholderTextColor="#888888"
             multiline
             numberOfLines={3}
             value={employee.address}
@@ -260,6 +253,7 @@ const AddEmployeeScreen: React.FC<AddEmployeeScreenProps> = ({ navigation, route
           <TextInput
             style={styles.input}
             placeholder="Enter monthly salary"
+            placeholderTextColor="#888888"
             keyboardType="numeric"
             value={employee.salary?.toString()}
             onChangeText={(text) => setEmployee({ ...employee, salary: parseFloat(text) || 0 })}

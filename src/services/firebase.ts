@@ -1,10 +1,12 @@
 import auth from '@react-native-firebase/auth';
 import firestore from '@react-native-firebase/firestore';
+import { getMetaData } from './firestoreService';
 
 export { auth, firestore };
 
 export const seedDatabase = async () => {
   try {
+    const meta = getMetaData();
     // 1. Seed Tanks
     const tanksSnap = await firestore().collection('tanks').limit(1).get();
     if (tanksSnap.empty) {
@@ -14,7 +16,7 @@ export const seedDatabase = async () => {
         { name: 'Tank 3 - CNG', fuelType: 'CNG', capacity: 10000, currentStock: 4800 },
       ];
       for (const tank of defaultTanks) {
-        await firestore().collection('tanks').add(tank);
+        await firestore().collection('tanks').add({ ...tank, ...meta });
       }
       console.log('Tanks seeded successfully');
     }
@@ -47,7 +49,7 @@ export const seedDatabase = async () => {
         },
       ];
       for (const emp of defaultEmployees) {
-        await firestore().collection('employees').add(emp);
+        await firestore().collection('employees').add({ ...emp, ...meta });
       }
       console.log('Employees seeded successfully');
     }
@@ -78,7 +80,7 @@ export const seedDatabase = async () => {
         },
       ];
       for (const reading of defaultReadings) {
-        await firestore().collection('pumpReadings').add(reading);
+        await firestore().collection('pumpReadings').add({ ...reading, ...meta });
       }
       console.log('Pump readings seeded successfully');
     }
@@ -129,7 +131,7 @@ export const seedDatabase = async () => {
         },
       ];
       for (const party of defaultParties) {
-        await firestore().collection('creditParties').add(party);
+        await firestore().collection('creditParties').add({ ...party, ...meta });
       }
       console.log('Credit parties seeded successfully');
     }
@@ -142,7 +144,7 @@ export const seedDatabase = async () => {
         { date: '2026-06-22', time: '11:30 AM', amount: 15800, mode: 'UPI', status: 'pending', collectedBy: 'Manager' },
       ];
       for (const pay of defaultPayments) {
-        await firestore().collection('paymentCollections').add(pay);
+        await firestore().collection('paymentCollections').add({ ...pay, ...meta });
       }
     }
 
@@ -154,7 +156,7 @@ export const seedDatabase = async () => {
         { date: '2026-06-21', category: 'Maintenance', amount: 3500, description: 'Pump repair', paymentMode: 'UPI' },
       ];
       for (const exp of defaultExpenses) {
-        await firestore().collection('expenses').add(exp);
+        await firestore().collection('expenses').add({ ...exp, ...meta });
       }
     }
 
@@ -166,7 +168,7 @@ export const seedDatabase = async () => {
         { date: '2026-06-21', type: 'deduction', reason: 'Shortage', amount: 500, status: 'pending', approvedBy: 'Manager' },
       ];
       for (const adj of defaultAdjustments) {
-        await firestore().collection('adjustments').add(adj);
+        await firestore().collection('adjustments').add({ ...adj, ...meta });
       }
     }
 
@@ -216,7 +218,7 @@ export const seedDatabase = async () => {
       ];
 
       for (const reg of defaultRegisters) {
-        const docRef = await firestore().collection('registers').add(reg);
+        const docRef = await firestore().collection('registers').add({ ...reg, ...meta });
 
         // Add sub-collection entries for the first register
         if (reg.shift === 'Morning') {

@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   TextInput,
   Modal,
   ActivityIndicator,
@@ -19,87 +18,24 @@ import Icon from 'react-native-vector-icons/MaterialIcons';
 import { PumpReading } from '../types/navigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
+import { subscribeToUserCollection, addDocument, updateDocument } from '../services/firestoreService';
 
 type PumpReadingsScreenProps = {
-  navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
+  navigation: any;
 };
 
 const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) => {
   const [readings, setReadings] = useState<PumpReading[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [selectedPump, setSelectedPump] = useState('');
-  const [readingData, setReadingData] = useState({
-    openingReading: '',
-    closingReading: '',
-    fuelType: 'Petrol',
-  });
-
-  const pumps = ['P-01', 'P-02', 'P-03', 'P-04', 'P-05', 'P-06'];
-  const [nozzles, setNozzles] = useState(['Petrol', 'Diesel', 'Power', 'Turbo', 'CNG']);
-  const [manualNozzleInput, setManualNozzleInput] = useState('');
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('pumpReadings')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: PumpReading[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          list.push({
-            id: doc.id,
-            pumpNumber: data.pumpNumber || '',
-            fuelType: data.fuelType || 'Petrol',
-            openingReading: Number(data.openingReading || 0),
-            closingReading: Number(data.closingReading || 0),
-            totalSales: Number(data.totalSales || 0),
-            date: data.date || '',
-            time: data.time || '',
-            status: data.status || 'pending',
-          });
-        });
-        setReadings(list);
-        setLoading(false);
-      }, (error) => {
-        console.error('Error fetching pump readings:', error);
-        setLoading(false);
-      });
-
-    return () => unsubscribe();
-  }, []);
-
-  const handleAddCustomNozzle = () => {
-    if (!manualNozzleInput.trim()) {
-      Alert.alert('Error', 'Please enter a nozzle name');
-      return;
-    }
-    const newNozzleName = manualNozzleInput.trim();
-    if (nozzles.includes(newNozzleName)) {
-      setReadingData({ ...readingData, fuelType: newNozzleName });
-      setManualNozzleInput('');
-      return;
-    }
-    setNozzles([...nozzles, newNozzleName]);
-    setReadingData({ ...readingData, fuelType: newNozzleName });
-    setManualNozzleInput('');
-    Alert.alert('Success', `Custom nozzle "${newNozzleName}" added successfully`);
-  };
-
-  const onRefresh = async () => {
-    setRefreshing(true);
-    try {
-      const snap = await firestore().collection('pumpReadings').orderBy('date', 'desc').get();
-      const list: PumpReading[] = [];
-      snap.forEach((doc) => {
-        const data = doc.data();
-        list.push({
-          id: doc.id,
+    const unsubscribe = subscribeToUserCollection(
+      'pumpReadings',
+      (docs) => {
+        const list: PumpReading[] = docs.map((data: any) => ({
+          id: data.id,
           pumpNumber: data.pumpNumber || '',
           fuelType: data.fuelType || 'Petrol',
           openingReading: Number(data.openingReading || 0),
@@ -108,70 +44,34 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
           date: data.date || '',
           time: data.time || '',
           status: data.status || 'pending',
-        });
-      });
-      setReadings(list);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const handleAddReading = async () => {
-    if (!selectedPump || !readingData.openingReading || !readingData.closingReading) {
-      Alert.alert('Error', 'Please fill all fields');
-      return;
-    }
-
-    const opening = parseFloat(readingData.openingReading) || 0;
-    const closing = parseFloat(readingData.closingReading) || 0;
-
-    if (closing <= opening) {
-      Alert.alert('Error', 'Closing reading must be greater than opening reading');
-      return;
-    }
-
-    try {
-      await firestore().collection('pumpReadings').add({
-        pumpNumber: selectedPump,
-        fuelType: readingData.fuelType,
-        openingReading: opening,
-        closingReading: closing,
-        totalSales: closing - opening,
-        date: new Date().toISOString().split('T')[0],
-        time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-        status: 'pending',
-      });
-
-      setModalVisible(false);
-      setSelectedPump('');
-      setReadingData({ openingReading: '', closingReading: '', fuelType: 'Petrol' });
-      Alert.alert('Success', 'Pump reading added successfully');
-    } catch (err) {
-      Alert.alert('Error', 'Failed to add pump reading');
-    }
-  };
-
-  const handleVerifyReading = (id: string) => {
-    Alert.alert(
-      'Verify Reading',
-      'Are you sure you want to verify this reading?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Verify',
-          onPress: async () => {
-            try {
-              await firestore().collection('pumpReadings').doc(id).update({ status: 'verified' });
-              Alert.alert('Success', 'Reading verified successfully');
-            } catch (err) {
-              Alert.alert('Error', 'Failed to verify reading');
-            }
-          },
-        },
-      ]
+        }));
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setReadings(list);
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Error fetching pump readings:', error);
+        setLoading(false);
+      }
     );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, []);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    setTimeout(() => setRefreshing(false), 1000);
+  };
+
+  const handleVerifyReading = async (id: string) => {
+    try {
+      await updateDocument('pumpReadings', id, { status: 'verified' });
+      showToast.success('Success', 'Reading verified successfully');
+    } catch (err) {
+      showToast.error('Error', 'Failed to verify reading');
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -247,7 +147,7 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
           <Text style={styles.headerTitle}>Pump Readings</Text>
           <Text style={styles.headerSubtitle}>Monitor fuel dispensing</Text>
         </View>
-        <TouchableOpacity style={styles.addButton} onPress={() => setModalVisible(true)}>
+        <TouchableOpacity style={styles.addButton} onPress={() => navigation.navigate('PumpReadingEntry')}>
           <Icon name="add" size={24} color="#ffffff" />
         </TouchableOpacity>
       </View>
@@ -280,105 +180,17 @@ const PumpReadingsScreen: React.FC<PumpReadingsScreenProps> = ({ navigation }) =
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ padding: 32, alignItems: 'center' }}>
+              <Icon name="inbox" size={48} color="#ccc" />
+              <Text style={{ color: '#666', marginTop: 8 }}>No pump readings available</Text>
+            </View>
+          ) : null
+        }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
       />
-
-      <Modal
-        animationType="slide"
-        transparent={true}
-        visible={modalVisible}
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.modalContainer}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Pump Reading</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Icon name="close" size={24} color="#333" />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.modalLabel}>Select Pump</Text>
-            <View style={styles.pumpGrid}>
-              {pumps.map((pump) => (
-                <TouchableOpacity
-                  key={pump}
-                  style={[
-                    styles.pumpButton,
-                    selectedPump === pump && styles.pumpButtonActive,
-                  ]}
-                  onPress={() => setSelectedPump(pump)}
-                >
-                  <Text style={[
-                    styles.pumpButtonText,
-                    selectedPump === pump && styles.pumpButtonTextActive,
-                  ]}>
-                    {pump}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.modalLabel}>Nozzle Selection</Text>
-            <View style={styles.nozzleGrid}>
-              {nozzles.map((type) => (
-                <TouchableOpacity
-                  key={type}
-                  style={[
-                    styles.nozzleButton,
-                    readingData.fuelType === type && styles.nozzleButtonActive,
-                  ]}
-                  onPress={() => setReadingData({ ...readingData, fuelType: type })}
-                >
-                  <Text style={[
-                    styles.nozzleText,
-                    readingData.fuelType === type && styles.nozzleTextActive,
-                  ]}>
-                    {type}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.modalLabelSub}>Or Add Nozzle Manually</Text>
-            <View style={styles.manualNozzleContainer}>
-              <TextInput
-                style={styles.manualNozzleInput}
-                placeholder="Enter custom nozzle (e.g. Speed)"
-                value={manualNozzleInput}
-                onChangeText={setManualNozzleInput}
-              />
-              <TouchableOpacity style={styles.manualNozzleAddButton} onPress={handleAddCustomNozzle}>
-                <Icon name="add" size={20} color="#ffffff" />
-                <Text style={styles.manualNozzleAddText}>Add</Text>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.modalLabel}>Opening Reading</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Enter opening reading"
-              keyboardType="numeric"
-              value={readingData.openingReading}
-              onChangeText={(text) => setReadingData({ ...readingData, openingReading: text })}
-            />
-
-            <Text style={styles.modalLabel}>Closing Reading</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Enter closing reading"
-              keyboardType="numeric"
-              value={readingData.closingReading}
-              onChangeText={(text) => setReadingData({ ...readingData, closingReading: text })}
-            />
-
-            <TouchableOpacity style={styles.submitButton} onPress={handleAddReading}>
-              <Text style={styles.submitButtonText}>Add Reading</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 };
@@ -432,6 +244,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     minWidth: 80,
+    height: 80
   },
   statsLabel: {
     fontSize: 11,

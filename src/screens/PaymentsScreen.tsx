@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   FlatList,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -18,6 +17,8 @@ import { RootStackParamList } from '../types/navigation';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { firestore } from '../services/firebase';
+import { showToast } from '../utils/toast';
+import { subscribeToUserCollection, addDocument } from '../services/firestoreService';
 
 type PaymentsScreenProps = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
@@ -157,36 +158,31 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
   const paymentModes = ['Cash', 'UPI', 'Card', 'HP Pay', 'DT Plus'];
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('paymentCollections')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: any[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() });
-        });
-        setPayments(list);
+    const unsubscribe = subscribeToUserCollection(
+      'paymentCollections',
+      (docs) => {
+        setPayments(docs);
         setLoading(false);
-      }, (err) => {
+      },
+      (err) => {
         console.error(err);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleAddPayment = async () => {
     if (!paymentData.amount) {
-      Alert.alert('Error', 'Please enter an amount');
+      showToast.error('Error', 'Please enter an amount');
       return;
     }
 
     try {
-      await firestore().collection('paymentCollections').add({
+      await addDocument('paymentCollections', {
         amount: parseFloat(paymentData.amount) || 0,
         mode: paymentData.mode,
         reference: paymentData.reference,
@@ -196,11 +192,11 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
         collectedBy: 'Manager',
       });
 
-      Alert.alert('Success', 'Payment collected successfully');
+      showToast.success('Success', 'Payment collected successfully');
       setModalVisible(false);
       setPaymentData({ amount: '', mode: 'Cash', reference: '' });
     } catch (err) {
-      Alert.alert('Error', 'Failed to save payment collection');
+      showToast.error('Error', 'Failed to save payment collection');
     }
   };
 
@@ -255,6 +251,7 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
             <TextInput
               style={styles.modalInput}
               placeholder="Enter amount"
+              placeholderTextColor="#888888"
               keyboardType="numeric"
               value={paymentData.amount}
               onChangeText={(text) => setPaymentData({ ...paymentData, amount: text })}
@@ -285,6 +282,7 @@ const PaymentCollectionTab: React.FC<{ navigation: any }> = ({ navigation }) => 
             <TextInput
               style={styles.modalInput}
               placeholder="Transaction ID / Reference"
+              placeholderTextColor="#888888"
               value={paymentData.reference}
               onChangeText={(text) => setPaymentData({ ...paymentData, reference: text })}
             />
@@ -316,36 +314,31 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
   const paymentModes = ['Cash', 'UPI', 'Card'];
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('expenses')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: any[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() });
-        });
-        setExpenses(list);
+    const unsubscribe = subscribeToUserCollection(
+      'expenses',
+      (docs) => {
+        setExpenses(docs);
         setLoading(false);
-      }, (err) => {
+      },
+      (err) => {
         console.error(err);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleAddExpense = async () => {
     if (!expenseData.amount || !expenseData.category) {
-      Alert.alert('Error', 'Please fill in category and amount');
+      showToast.error('Error', 'Please fill in category and amount');
       return;
     }
 
     try {
-      await firestore().collection('expenses').add({
+      await addDocument('expenses', {
         category: expenseData.category,
         description: expenseData.description,
         amount: parseFloat(expenseData.amount) || 0,
@@ -354,11 +347,11 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
         date: new Date().toISOString().split('T')[0],
       });
 
-      Alert.alert('Success', 'Expense added successfully');
+      showToast.success('Success', 'Expense added successfully');
       setModalVisible(false);
       setExpenseData({ category: 'Electricity', description: '', amount: '', paymentMode: 'Cash', billNumber: '' });
     } catch (err) {
-      Alert.alert('Error', 'Failed to save expense');
+      showToast.error('Error', 'Failed to save expense');
     }
   };
 
@@ -429,6 +422,7 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
             <TextInput
               style={styles.modalInput}
               placeholder="Enter description"
+              placeholderTextColor="#888888"
               value={expenseData.description}
               onChangeText={(text) => setExpenseData({ ...expenseData, description: text })}
             />
@@ -437,6 +431,7 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
             <TextInput
               style={styles.modalInput}
               placeholder="Enter amount"
+              placeholderTextColor="#888888"
               keyboardType="numeric"
               value={expenseData.amount}
               onChangeText={(text) => setExpenseData({ ...expenseData, amount: text })}
@@ -467,6 +462,7 @@ const ExpensesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
             <TextInput
               style={styles.modalInput}
               placeholder="Enter bill number"
+              placeholderTextColor="#888888"
               value={expenseData.billNumber}
               onChangeText={(text) => setExpenseData({ ...expenseData, billNumber: text })}
             />
@@ -493,36 +489,31 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
   });
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('adjustments')
-      .orderBy('date', 'desc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: any[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() });
-        });
-        setAdjustments(list);
+    const unsubscribe = subscribeToUserCollection(
+      'adjustments',
+      (docs) => {
+        setAdjustments(docs);
         setLoading(false);
-      }, (err) => {
+      },
+      (err) => {
         console.error(err);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleAddAdjustment = async () => {
     if (!adjustmentData.amount || !adjustmentData.reason) {
-      Alert.alert('Error', 'Please fill in reason and amount');
+      showToast.error('Error', 'Please fill in reason and amount');
       return;
     }
 
     try {
-      await firestore().collection('adjustments').add({
+      await addDocument('adjustments', {
         type: adjustmentData.type,
         reason: adjustmentData.reason,
         amount: parseFloat(adjustmentData.amount) || 0,
@@ -531,11 +522,11 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
         date: new Date().toISOString().split('T')[0],
       });
 
-      Alert.alert('Success', 'Adjustment added successfully');
+      showToast.success('Success', 'Adjustment added successfully');
       setModalVisible(false);
       setAdjustmentData({ type: 'addition', reason: '', amount: '' });
     } catch (err) {
-      Alert.alert('Error', 'Failed to save adjustment');
+      showToast.error('Error', 'Failed to save adjustment');
     }
   };
 
@@ -643,6 +634,7 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
             <TextInput
               style={styles.modalInput}
               placeholder="Enter reason for adjustment"
+              placeholderTextColor="#888888"
               value={adjustmentData.reason}
               onChangeText={(text) => setAdjustmentData({ ...adjustmentData, reason: text })}
             />
@@ -651,6 +643,7 @@ const AdjustmentsTab: React.FC<{ navigation: any }> = ({ navigation }) => {
             <TextInput
               style={styles.modalInput}
               placeholder="Enter amount"
+              placeholderTextColor="#888888"
               keyboardType="numeric"
               value={adjustmentData.amount}
               onChangeText={(text) => setAdjustmentData({ ...adjustmentData, amount: text })}
@@ -681,36 +674,31 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
   });
 
   useEffect(() => {
-    const unsubscribe = firestore()
-      .collection('creditParties')
-      .orderBy('name', 'asc')
-      .onSnapshot((snapshot) => {
-        if (!snapshot) {
-          setLoading(false);
-          return;
-        }
-        const list: any[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() });
-        });
-        setParties(list);
+    const unsubscribe = subscribeToUserCollection(
+      'creditParties',
+      (docs) => {
+        setParties(docs);
         setLoading(false);
-      }, (err) => {
+      },
+      (err) => {
         console.error(err);
         setLoading(false);
-      });
+      }
+    );
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleAddParty = async () => {
     if (!partyData.name || !partyData.phone) {
-      Alert.alert('Error', 'Please fill name and phone number');
+      showToast.error('Error', 'Please fill name and phone number');
       return;
     }
 
     try {
-      await firestore().collection('creditParties').add({
+      await addDocument('creditParties', {
         name: partyData.name,
         phone: partyData.phone,
         address: partyData.address,
@@ -722,7 +710,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
         status: 'active',
       });
 
-      Alert.alert('Success', `${partyData.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
+      showToast.success('Success', `${partyData.type === 'debtor' ? 'Debtor' : 'Creditor'} added successfully`);
       setModalVisible(false);
       setPartyData({
         name: '',
@@ -732,7 +720,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
         type: activeTab,
       });
     } catch (err) {
-      Alert.alert('Error', 'Failed to save party');
+      showToast.error('Error', 'Failed to save party');
     }
   };
 
@@ -851,6 +839,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter party name"
+                placeholderTextColor="#888888"
                 value={partyData.name}
                 onChangeText={(text) => setPartyData({ ...partyData, name: text })}
               />
@@ -859,6 +848,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter phone number"
+                placeholderTextColor="#888888"
                 keyboardType="phone-pad"
                 value={partyData.phone}
                 onChangeText={(text) => setPartyData({ ...partyData, phone: text })}
@@ -868,6 +858,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
               <TextInput
                 style={[styles.modalInput, styles.textArea]}
                 placeholder="Enter address"
+                placeholderTextColor="#888888"
                 multiline
                 numberOfLines={3}
                 value={partyData.address}
@@ -878,6 +869,7 @@ const CreditPartiesTab: React.FC<{ navigation: any }> = ({ navigation }) => {
               <TextInput
                 style={styles.modalInput}
                 placeholder="Enter credit limit"
+                placeholderTextColor="#888888"
                 keyboardType="numeric"
                 value={partyData.creditLimit}
                 onChangeText={(text) => setPartyData({ ...partyData, creditLimit: text })}
